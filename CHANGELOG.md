@@ -19,6 +19,46 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.13.7-bridge: window title shows the real build; unknown mod models last (AMG)
+
+- The window title still said v38.13-bridge on every build since v38.13.1. It now says v38.13.7-bridge.
+- By type / By rarity: an upgrade whose model is not one of the known weapon parts now sorts after the weapon groups instead of before them.
+
+## v38.13.6-bridge: bags join the sort even when storage is full (AMG)
+
+- Items in bags 1-4 whose type is ticked on a tab now always join the sorted list (reserved slots excepted), whether or not the bags are ticked in Setup and even when storage is full. Storage gets the first items of the list in order; what does not fit (the end of the list) goes to or stays in the bags, so the bags hold whole groups instead of strays whose twins are in storage. Needs a free slot or two in the bags to swap through.
+
+## v38.13.5-bridge: weapon upgrades sorted by weapon (AMG)
+
+- By type and By rarity now keep each weapon's upgrades together: axe grips then axe hafts, bow grips then bow strings, dagger handles then tangs, hammer grips then hafts, scythe grips then snathes, spear grips then spearheads, staff wrappings then heads, sword pommels then hilts, then focus cores, shield handles and wand wrappings, then inscriptions (martial, off-hand, focus, spellcasting, general, all). Identical mods still sit side by side within each part. By model ID is unchanged.
+
+## v38.13.4-bridge: empty-then-fill sort, unowned tabs ignored (AMG)
+
+- **Tabs you don't own are ignored.** The game also reports storage tabs the account hasn't bought (for example tab V on an account with tabs I-IV), always empty, and moves into them are silently refused - that is what stopped the v38.13.2 test ("tab V slot 25 is unchanged"). A regular tab now only counts as open when it holds at least one item, in Setup and in Sort now. A newly bought tab: put one item in it, then Scan.
+- **Empty, then fill, tab by tab.** Tab I is emptied first (every item not already in its final slot goes to its own final place in a later tab if that is free, else to bags 1-4, else to a later tab), then filled from the sorted list, pulling items from any tab or bag. Then tab II, and so on. If there is not enough room to empty a whole tab, the leftover items are moved aside one at a time as their slots are filled, so one free slot is still enough.
+- Materials from bags 1-4 now go to the Materials page last, after storage is done.
+
+## v38.13.3-bridge: faster Empty Tab (AMG)
+
+- Tools > Empty Tab no longer waits an extra ~0.6 s after every item (and ~0.3 s between stack top-ups). Moves are paced only by the shared move gate: 0.3 s apart, 0.6 s once the game answers slowly, with the same confirm, wait-longer and one re-send as Sort now. Roughly 2-3x faster.
+
+## v38.13.2-bridge: Sort now re-sorts the whole storage (AMG)
+
+- Sort now reads every item in all storage tabs, puts them in one ordered list, then fills tab I from slot 1, then tab II, and so on until done. Items already in the right place are not moved. An item in the way is parked in a free slot further on (or straight in its own final place when that is free), so it needs at least one free slot in storage or in bags 1-4.
+- Each tab gets the types ticked on it, in checklist order, then the Order setting (By type / By rarity / By model ID). Types not ticked on any tab go into tabs with nothing ticked, then into any room left, in checklist order. With nothing ticked anywhere, all storage is one sorted list from tab I onwards. A tab that is too small passes the rest to the next tab.
+- Ticked bags: items whose type is ticked on a tab are pulled into storage while there is room; other items stay in the bags. Materials in bags 1-4 still go to their Material storage slots first. Merge stacks merges partial stacks in storage first.
+- Stop sort and carry-on work as in v38.13.1: a second Sort now skips everything already in place.
+
+## v38.13.1-bridge: Storage Sort fixes and improvements (AMG)
+
+- **No more stopping on one slow move.** Moves are at least 0.3 s apart (was 0.1 s). A move that has not shown up after 3 s gets 3 more seconds; if it then arrives, the run carries on at 0.6 s per move. If neither slot changed at all, the bot waits 2 s and sends that one move once more; a second failure stops the run. Material storage moves are unchanged (a full material slot is still skipped after 3 s).
+- **Errors only, with the reason.** No per-move lines. A stop says what went wrong: disconnected, left the outpost, item still in its old slot, partly moved, put somewhere else, or a slot changed by hand. Full material slots are reported in one line. The "Deposit All Materials is not wired" line is gone. Empty Tab uses the same wording.
+- **Summary at the end:** `Done: 87 moved, 0 errors` (or how many materials stayed in bags / items had no room).
+- **Stop button.** While a sort runs, both Sort now buttons read *Stop sort*. Clicking it stops after the move in progress.
+- **Carry on after a stop.** Press Sort now again: it re-plans from the game, and panes already in order need no moves, so finished work is not redone.
+- **Mods grouped properly.** Identical runes, insignias, mods and inscriptions now sit side by side (sorted on their exact mod data, not just the model). Runes and insignias are told apart by the insignia's upgrade id; before, every rune outside a short Vigor/Vitae/etc. list was filed under Insignias.
+- **Order within a group:** By type (same items together), By rarity (gold first, then same items together), By model ID. *By name* is removed because item names cannot be read; saved layouts that used it fall back to By type.
+
 ## Batch 1: core loops and crash fixes
 
 - **FanFlagHeroes default order** (C1)
@@ -738,6 +778,18 @@ AMG approved making *Keep components* perfect-only too. Details: `ANALYSIS.md` Â
 - **Why:** AMG asked to transfer all Masterloot settings into the new loot page without re-ticking anything.
 - **Benefit:** You can Load `Masterloot.json` and run with those ticks; Store items protection still wins over Sell / Extract / Salvage where paths overlap.
 - **Verified:** `test_masterloot` (every mappable original true leaf is ticked; imported file loads through the real loader and matches loading the original; 174 new rune leaves unticked; Salvage still 0). Tick-preservation of the other four loot configs unchanged (`test_v36`). Farm run scripts unchanged. AC, full suite, clip scan.
+
+## v38.13-bridge: QoL Tools, Runes/Insignia -> Gold, BotHub ReVamPed title, About build line (AMG)
+
+- **What** (approved mockup `tools/out/mockups/bridge_tools_qol_mockup.png`):
+  - Tools tab: the first group is now **QoL Tools**. Buttons renamed **Ectoplasm -> Max Gold Storage** (was Convert Ectos to Gold) and **All Gold -> Lockpicks** (was Convert Gold to Lockpicks); both behave exactly as before (same functions). Each button has a tooltip.
+  - New button **Runes/Insignia -> Gold** (`ConvertRunesToGold()` in `src/utilities/EctoToGold.au3`). It sells **every** loose rune and insignia in bags 1-4, with no keep / Store items rule and no price cap (AMG's decision). Items are identified by item type 8 plus one of the 78 distinct rune/insignia model IDs already declared in `lib/Utils-Items_Modstructs.au3`, so weapon mods and inscriptions (also type 8) are never sold. Sales are strictly one at a time: quote -> sell -> confirm the item left its slot -> next. Before a sale would take carried gold over 100,000 it deposits to storage (as the ecto tool does) and stops when storage holds 1,000,000. Three failures in a row stop it.
+  - Finding the Rune Trader: the NPC found earlier on the same map, else the nearest NPC within 1,250 if it quotes a rune (only a Rune Trader does), else it travels to Eye of the North (Rune Trader Staci Magicalsen) and tries the NPCs nearest the outpost's traders one by one until one quotes. No coordinates are guessed: a quote is the proof. Nothing is sold while searching.
+  - Clearer help texts: QoL Tools line, the manual extract note, a new "Attach first" line in Other tools, Empty storage tab and Sorting Inventory. No text is cut off (clip scan).
+  - Window title is **BotHub ReVamPed** (`BotHub ReVamPed [v38.13-bridge]`, and `BotHub ReVamPed - <character> [...]` once attached).
+  - About tab: title **BotHub ReVamPed**, plus a Build section with the version and "BotHub ReVamPed has been in development since August 24, 2026." (`$ABOUT_PRODUCT_NAME` / `$ABOUT_WORK_STARTED` in `lib/BotsHub-GUI.au3`). The rest of the About text is unchanged.
+- **Why:** AMG's requests (Tools tab annotations, window name, About tab).
+- **Verified:** AC (0 errors, same 34 warnings); full suite plus new `test_v3813` (identification, strictly sequential sales, everything sold, inscriptions and other items untouched, nearest-NPC use without travel, Eye of the North travel and search, 100k deposit, storage-full stop, 3-failure stop); clip scan still only the 4 known Bag 1-4 checkboxes; Tools and About screenshots. Tasca.au3, Pongmei.au3, ChestFarmCommon.au3 and Masterloot.json byte-identical.
 
 ## v38.12-bridge: GWBridge build, clean public slate, tidier top-right cluster (AMG)
 

@@ -21,9 +21,14 @@ Global Const $STORAGE_SORT_TYPES[] = [ _
 
 ; Applied layout used by Sort now (manual only). Defaults: panes unticked, Material storage = Materials + Rare materials.
 Global $storage_sort_busy = False
-Global Const $STORAGE_MOVE_MIN_MS = 100
-Global Const $STORAGE_MOVE_TIMEOUT_MS = 3000
+Global $storage_sort_stop_requested = False, $storage_sort_click_while_busy = False, $storage_sort_ended = 0
+Global Const $STORAGE_MOVE_MIN_MS = 300           ; normal gap between two moves
+Global Const $STORAGE_MOVE_SLOW_MS = 600          ; gap for the rest of the run once the game answered late
+Global Const $STORAGE_MOVE_TIMEOUT_MS = 3000      ; normal wait for a move to show up
+Global Const $STORAGE_MOVE_LATE_MS = 3000         ; extra wait before calling a move lost
+Global Const $STORAGE_MOVE_RESEND_PAUSE_MS = 2000 ; pause before the single re-send of a lost move
 Global $storage_move_last = 0, $storage_move_has_last = False, $storage_move_busy = False
+Global $storage_move_gap = $STORAGE_MOVE_MIN_MS, $storage_move_fail_reason = ''
 
 Global $storage_sort_applied
 Global $storage_sort_scanned = False
@@ -96,6 +101,10 @@ EndFunc
 
 Func StorageSortIsMaterialOnly($typeName)
 	Return $typeName == 'Materials' Or $typeName == 'Rare materials'
+EndFunc
+
+Func StorageSortIsUpgradeType($typeName)
+	Return $typeName == 'Runes' Or $typeName == 'Insignias' Or $typeName == 'Mods' Or $typeName == 'Inscriptions'
 EndFunc
 
 Func StorageSortIsReserveType($typeName)
@@ -181,6 +190,7 @@ Func StorageSortItem($id, $typeName, $model = 0, $qty = 1, $stackable = False, $
 	$it['rarity'] = $rarity
 	$it['name'] = $name
 	$it['dye'] = $dye
+	$it['key'] = ''
 	$it['reserve_ok'] = StorageSortIsReserveType($typeName)
 	$it['bag'] = 0
 	$it['slot'] = 0
@@ -215,18 +225,43 @@ EndFunc
 #EndRegion
 
 #Region Compare / grouping
+;~ v38.13.5: weapon upgrades in weapon groups (alphabetical), the grip / pommel / handle part before the haft / hilt /
+;~ head part, then focus, shield and wand parts, then inscriptions. Used by By type and By rarity.
+Global Const $STORAGE_SORT_MOD_ORDER[] = [ _
+	$ID_AXE_GRIP, $ID_AXE_HAFT, $ID_BOW_GRIP, $ID_BOW_STRING, $ID_DAGGER_HANDLE, $ID_DAGGER_TANG, _
+	$ID_HAMMER_GRIP, $ID_HAMMER_HAFT, $ID_SCYTHE_GRIP, $ID_SCYTHE_SNATHE, $ID_SPEAR_GRIP, $ID_SPEARHEAD, _
+	$ID_STAFF_WRAPPING, $ID_STAFF_HEAD, $ID_SWORD_POMMEL, $ID_SWORD_HILT, $ID_FOCUS_CORE, $ID_SHIELD_HANDLE, $ID_WAND, _
+	$ID_INSCRIPTIONS_MARTIAL, $ID_INSCRIPTIONS_OFFHAND, $ID_INSCRIPTIONS_FOCUS, $ID_INSCRIPTIONS_SPELLCASTING, _
+	$ID_INSCRIPTIONS_GENERAL, $ID_INSCRIPTIONS_ALL]
+
+;~ Position of a weapon upgrade model in $STORAGE_SORT_MOD_ORDER (1-based). Anything else gets 999, so unknown models
+;~ come after the known weapon groups (v38.13.7: was 0, which put them first)
+Func StorageSortModRank($model)
+	Local $i
+	For $i = 0 To UBound($STORAGE_SORT_MOD_ORDER) - 1
+		If $STORAGE_SORT_MOD_ORDER[$i] == $model Then Return $i + 1
+	Next
+	Return 999
+EndFunc
+
 ;~ Sort key within a type group, according to the Order rule
+;~ By type: same items side by side (model - weapon upgrades by weapon group - then the exact mod, then dye).
+;~ By rarity: gold first, then purple, blue, white, and the same items side by side within each rarity.
+;~ By model ID: model ID, then the order the items were found in.
 Func StorageSortWithinTypeCmp($a, $b, $order)
 	If $order == 'By rarity' Then
-		; Higher rarity first (Gold before Purple, and so on)
 		If $a['rarity'] <> $b['rarity'] Then Return $a['rarity'] > $b['rarity'] ? -1 : 1
-	ElseIf $order == 'By name' Then
-		Local $na = StringLower($a['name']), $nb = StringLower($b['name'])
-		If $na <> $nb Then Return $na > $nb ? 1 : -1
 	EndIf
-	; By type, By model ID, and as a stable tie-breaker
+	If $order <> 'By model ID' And $a['model'] <> $b['model'] Then
+		Local $ra = StorageSortModRank($a['model']), $rb = StorageSortModRank($b['model'])
+		If $ra <> $rb Then Return $ra > $rb ? 1 : -1
+	EndIf
 	If $a['model'] <> $b['model'] Then Return $a['model'] > $b['model'] ? 1 : -1
-	If $a['dye'] <> $b['dye'] Then Return $a['dye'] > $b['dye'] ? 1 : -1
+	If $order <> 'By model ID' Then
+		Local $ka = MapExists($a, 'key') ? $a['key'] : '', $kb = MapExists($b, 'key') ? $b['key'] : ''
+		If $ka <> $kb Then Return StringCompare($ka, $kb, 1) > 0 ? 1 : -1
+		If $a['dye'] <> $b['dye'] Then Return $a['dye'] > $b['dye'] ? 1 : -1
+	EndIf
 	If $a['id'] <> $b['id'] Then Return $a['id'] > $b['id'] ? 1 : -1
 	Return 0
 EndFunc
@@ -850,6 +885,313 @@ Func StorageSortCompactBags(ByRef $world, ByRef $plan, ByRef $settings, ByRef $m
 EndFunc
 #EndRegion
 
+#Region Full re-sort (v38.13.2)
+;~ v38.13.2: Sort now re-sorts the whole storage. It reads every item in the storage tabs (plus items from bags 1-4
+;~ whose type is assigned to a tab - v38.13.6), puts them in one ordered list, and then fills tab I from slot 1, then tab II,
+;~ and so on. An item already in its place is not moved. An item in the way is parked in a free slot further on (or
+;~ straight in its own final place when that is free). Needs at least one free slot in storage or in bags 1-4.
+;~   - Each tab gets the types ticked on it (checklist order, then the Order rule). Types not ticked anywhere go into
+;~     tabs with nothing ticked, then into whatever room is left, in checklist order.
+;~   - A tab that is too small passes the rest on to the next tab.
+;~   - Material storage keeps its fixed slots; materials in the ticked bags are deposited there first.
+
+;~ Unlocked regular storage tabs in order (bag indexes), Material storage excluded
+Func StorageSortFullPanes(ByRef $world)
+	Local $out[0], $i, $name, $bag
+	For $i = 0 To 13
+		$name = $STORAGE_SORT_PANE_NAMES[$i]
+		If Not $world['unlocked'][$name] Then ContinueLoop
+		$bag = StorageSortPaneBagIndex($name)
+		If $bag <= 0 Or $world['slots'][$bag] <= 0 Then ContinueLoop
+		ReDim $out[UBound($out) + 1]
+		$out[UBound($out) - 1] = $bag
+	Next
+	Return $out
+EndFunc
+
+;~ Index in $panes of the first tab that has $typeName ticked, -1 if none
+Func StorageSortFullFirstPane(ByRef $settings, ByRef $panes, $typeName)
+	Local $i
+	For $i = 0 To UBound($panes) - 1
+		If StorageSortPaneHasType($settings, StorageSortPaneNameForBag($panes[$i]), $typeName) Then Return $i
+	Next
+	Return -1
+EndFunc
+
+Func StorageSortFullAppend(ByRef $arr, $value)
+	ReDim $arr[UBound($arr) + 1]
+	$arr[UBound($arr) - 1] = $value
+EndFunc
+
+;~ Target list: [k][0] = bag, [k][1] = slot, [k][2] = item id, in the order the slots are filled
+Func StorageSortFullTargets(ByRef $world, ByRef $settings, ByRef $panes)
+	Local $p, $s, $b, $it, $i, $nPanes = UBound($panes)
+	Local $order = $settings['order'], $allTypes = $STORAGE_SORT_TYPES
+	; 1. Pool: every storage item, then assigned items from the ticked bags while there is room
+	Local $storageItems[0], $capacity = 0
+	For $p = 0 To $nPanes - 1
+		$capacity += $world['slots'][$panes[$p]]
+		For $s = 1 To $world['slots'][$panes[$p]]
+			$it = StorageSortGetItem($world, $panes[$p], $s)
+			If IsMap($it) Then StorageSortFullAppend($storageItems, $it)
+		Next
+	Next
+	; v38.13.6: items in bags 1-4 whose type is ticked on a tab always join the list, even when storage is full. The
+	; list decides: storage gets the first items in order, and whatever does not fit (the end of the list) goes to or
+	; stays in the bags. So the bags hold whole groups from the end of the list, not strays.
+	Local $reserve = Number($settings['reserve_slots'])
+	For $b = 1 To 4
+		For $s = $reserve + 1 To $world['slots'][$b]
+			$it = StorageSortGetItem($world, $b, $s)
+			If Not IsMap($it) Then ContinueLoop
+			If StorageSortFullFirstPane($settings, $panes, $it['type']) < 0 Then ContinueLoop
+			StorageSortFullAppend($storageItems, $it)
+		Next
+	Next
+	; 2. Per tab: its own items in its own order; unassigned items in checklist order
+	Local $perPane[$nPanes], $unassigned[0], $empty[0]
+	For $p = 0 To $nPanes - 1
+		$perPane[$p] = $empty
+	Next
+	For $i = 0 To UBound($storageItems) - 1
+		$it = $storageItems[$i]
+		$p = StorageSortFullFirstPane($settings, $panes, $it['type'])
+		If $p < 0 Then
+			StorageSortFullAppend($unassigned, $it)
+		Else
+			Local $list = $perPane[$p]
+			StorageSortFullAppend($list, $it)
+			$perPane[$p] = $list
+		EndIf
+	Next
+	$unassigned = StorageSortDesiredPaneSequence($unassigned, $allTypes, $order)
+	; 3. Fill tab by tab; overflow carries on into the next tab
+	Local $used[$nPanes], $carry[0], $targets[0]
+	For $p = 0 To $nPanes - 1
+		Local $ticked = $settings['types_' & StorageSortPaneNameForBag($panes[$p])]
+		If Not IsArray($ticked) Then $ticked = $empty
+		Local $own = $perPane[$p]
+		$own = StorageSortDesiredPaneSequence($own, $ticked, $order)
+		Local $queue = $carry
+		For $i = 0 To UBound($own) - 1
+			StorageSortFullAppend($queue, $own[$i])
+		Next
+		Local $n = _Min(UBound($queue), $world['slots'][$panes[$p]])
+		For $i = 0 To $n - 1
+			$it = $queue[$i]
+			Local $t[3] = [$panes[$p], $i + 1, $it['id']]
+			StorageSortFullAppend($targets, $t)
+		Next
+		$used[$p] = $n
+		Local $rest[0]
+		For $i = $n To UBound($queue) - 1
+			StorageSortFullAppend($rest, $queue[$i])
+		Next
+		$carry = $rest
+	Next
+	; anything still carried joins the unassigned items (in front: earlier types first)
+	For $i = 0 To UBound($unassigned) - 1
+		StorageSortFullAppend($carry, $unassigned[$i])
+	Next
+	; 4. Leftovers: tabs with nothing ticked first, then the free room after each tab's own items
+	Local $next = 0, $pass
+	For $pass = 1 To 2
+		For $p = 0 To $nPanes - 1
+			If $next >= UBound($carry) Then ExitLoop
+			Local $tk = $settings['types_' & StorageSortPaneNameForBag($panes[$p])]
+			Local $hasTypes = IsArray($tk) And UBound($tk) > 0
+			If $pass == 1 And $hasTypes Then ContinueLoop
+			If $pass == 2 And Not $hasTypes Then ContinueLoop
+			While $used[$p] < $world['slots'][$panes[$p]] And $next < UBound($carry)
+				$it = $carry[$next]
+				$used[$p] += 1
+				Local $t2[3] = [$panes[$p], $used[$p], $it['id']]
+				StorageSortFullAppend($targets, $t2)
+				$next += 1
+			WEnd
+		Next
+	Next
+	; Sort the targets into fill order (tab by tab, slot by slot) so the executor finalizes slots front to back
+	Return StorageSortFullOrderTargets($targets, $panes)
+EndFunc
+
+Func StorageSortFullOrderTargets(ByRef $targets, ByRef $panes)
+	Local $bySlot[], $out[0], $p, $s, $i, $t
+	For $i = 0 To UBound($targets) - 1
+		$t = $targets[$i]
+		$bySlot[StorageSortKey($t[0], $t[1])] = $t
+	Next
+	For $p = 0 To UBound($panes) - 1
+		For $s = 1 To 1000
+			If Not MapExists($bySlot, StorageSortKey($panes[$p], $s)) Then ExitLoop
+			StorageSortFullAppend($out, $bySlot[StorageSortKey($panes[$p], $s)])
+		Next
+	Next
+	Return $out
+EndFunc
+
+;~ Position of (bag, slot) in the fill order, -1 if it is not a storage-tab slot
+Func StorageSortFullSlotIndex(ByRef $world, ByRef $panes, $bag, $slot)
+	Local $p, $base = 0
+	For $p = 0 To UBound($panes) - 1
+		If $panes[$p] == $bag Then Return $base + $slot - 1
+		$base += $world['slots'][$panes[$p]]
+	Next
+	Return -1
+EndFunc
+
+;~ v38.13.4: where to put an item taken out of tab $paneIndex while it is being emptied: its own final place if that
+;~ is in a later tab and free, else a free slot in bags 1-4 (after reserved slots), else the last free slot of a later
+;~ tab. With $samePaneAfter > 0, a free slot after that slot in the same tab is the last resort. [0, 0] if none.
+Func StorageSortFullScratch(ByRef $world, ByRef $settings, ByRef $panes, ByRef $targetOf, $id, $paneIndex, $samePaneAfter = 0)
+	Local $p, $s, $b, $tp
+	If MapExists($targetOf, $id) Then
+		Local $t = $targetOf[$id]
+		For $tp = $paneIndex + 1 To UBound($panes) - 1
+			If $panes[$tp] == $t[0] Then
+				If Not IsMap(StorageSortGetItem($world, $t[0], $t[1])) Then
+					Local $own[2] = [$t[0], $t[1]]
+					Return $own
+				EndIf
+				ExitLoop
+			EndIf
+		Next
+	EndIf
+	Local $reserve = Number($settings['reserve_slots'])
+	For $b = 1 To 4
+		For $s = $reserve + 1 To $world['slots'][$b]
+			If Not IsMap(StorageSortGetItem($world, $b, $s)) Then
+				Local $bp[2] = [$b, $s]
+				Return $bp
+			EndIf
+		Next
+	Next
+	For $p = UBound($panes) - 1 To $paneIndex + 1 Step -1
+		For $s = $world['slots'][$panes[$p]] To 1 Step -1
+			If Not IsMap(StorageSortGetItem($world, $panes[$p], $s)) Then
+				Local $later[2] = [$panes[$p], $s]
+				Return $later
+			EndIf
+		Next
+	Next
+	If $samePaneAfter > 0 Then
+		For $s = $world['slots'][$panes[$paneIndex]] To $samePaneAfter + 1 Step -1
+			If Not IsMap(StorageSortGetItem($world, $panes[$paneIndex], $s)) Then
+				Local $same[2] = [$panes[$paneIndex], $s]
+				Return $same
+			EndIf
+		Next
+	EndIf
+	Local $none[2] = [0, 0]
+	Return $none
+EndFunc
+
+;~ Merge partial stacks of the same item (same model and dye) inside storage, last ones onto first ones
+Func StorageSortFullMergeStacks(ByRef $world, ByRef $plan, ByRef $panes, ByRef $moveCount, $maxMoves)
+	Local $p, $s, $q, $r, $it, $dest
+	For $p = UBound($panes) - 1 To 0 Step -1
+		For $s = $world['slots'][$panes[$p]] To 1 Step -1
+			$it = StorageSortGetItem($world, $panes[$p], $s)
+			If Not IsMap($it) Or Not $it['stackable'] Then ContinueLoop
+			For $q = 0 To $p
+				For $r = 1 To $world['slots'][$panes[$q]]
+					If $q == $p And $r >= $s Then ExitLoop
+					$dest = StorageSortGetItem($world, $panes[$q], $r)
+					If Not IsMap($dest) Or Not $dest['stackable'] Then ContinueLoop
+					If $dest['model'] <> $it['model'] Or $dest['dye'] <> $it['dye'] Or $dest['qty'] >= $dest['maxqty'] Then ContinueLoop
+					StorageSortSimMove($world, $plan, $panes[$p], $s, $panes[$q], $r, 'merge stacks', $moveCount, $maxMoves)
+					If $plan['stopped'] Then Return
+					$it = StorageSortGetItem($world, $panes[$p], $s)
+					If Not IsMap($it) Then ExitLoop 2
+				Next
+			Next
+		Next
+	Next
+EndFunc
+
+Func StorageSortPlanFull(ByRef $srcWorld, ByRef $settings)
+	Local $plan = StorageSortPlanNew()
+	Local $world = $srcWorld
+	StorageSortPresetMaterials($settings)
+	Local $maxMoves = StorageSortCountItems($world) * 8 + 64
+	Local $moveCount = 0, $c, $it, $cur, $slot
+
+	Local $panes = StorageSortFullPanes($world)
+	If UBound($panes) > 0 Then
+		; 1. Optional: merge partial stacks inside storage first, so fewer slots need placing
+		If $settings['merge_stacks'] == True Then StorageSortFullMergeStacks($world, $plan, $panes, $moveCount, $maxMoves)
+
+		; 2. The whole storage as one ordered list: target slot of every item
+		Local $targets = StorageSortFullTargets($world, $settings, $panes)
+		Local $targetOf[], $k, $t
+		For $k = 0 To UBound($targets) - 1
+			$t = $targets[$k]
+			Local $ts[2] = [$t[0], $t[1]]
+			$targetOf[$t[2]] = $ts
+		Next
+
+		; 3. Tab by tab: empty it (everything not already in its final slot goes out), then fill it from anywhere
+		Local $p, $bag, $fromBag, $fromSlot, $sc
+		For $p = 0 To UBound($panes) - 1
+			If $plan['stopped'] Then ExitLoop
+			$bag = $panes[$p]
+			For $slot = 1 To $world['slots'][$bag]
+				If $plan['stopped'] Then ExitLoop
+				$it = StorageSortGetItem($world, $bag, $slot)
+				If Not IsMap($it) Then ContinueLoop
+				If MapExists($targetOf, $it['id']) Then
+					Local $mine = $targetOf[$it['id']]
+					If $mine[0] == $bag And $mine[1] == $slot Then ContinueLoop
+				EndIf
+				$sc = StorageSortFullScratch($world, $settings, $panes, $targetOf, $it['id'], $p)
+				If $sc[0] <= 0 Then ContinueLoop ; no room to take it out now: it is moved aside when its slot is filled
+				StorageSortSimMove($world, $plan, $bag, $slot, $sc[0], $sc[1], 'empty tab ' & StorageSortPaneNameForBag($bag), $moveCount, $maxMoves)
+			Next
+			For $k = 0 To UBound($targets) - 1
+				If $plan['stopped'] Then ExitLoop
+				$t = $targets[$k]
+				If $t[0] <> $bag Then ContinueLoop
+				If Not StorageSortLocateId($world, $t[2], $fromBag, $fromSlot) Then ContinueLoop
+				If $fromBag == $t[0] And $fromSlot == $t[1] Then ContinueLoop
+				$cur = StorageSortGetItem($world, $t[0], $t[1])
+				If IsMap($cur) Then
+					$sc = StorageSortFullScratch($world, $settings, $panes, $targetOf, $cur['id'], $p, $t[1])
+					If $sc[0] <= 0 Then
+						$plan['stopped'] = True
+						$plan['stop_reason'] = 'no free slot to work with - empty one storage or inventory slot and sort again'
+						ExitLoop
+					EndIf
+					If Not StorageSortSimMove($world, $plan, $t[0], $t[1], $sc[0], $sc[1], 'move aside', $moveCount, $maxMoves) Then ExitLoop
+					If Not StorageSortLocateId($world, $t[2], $fromBag, $fromSlot) Then ContinueLoop
+				EndIf
+				If Not StorageSortSimMove($world, $plan, $fromBag, $fromSlot, $t[0], $t[1], 'fill tab ' & StorageSortPaneNameForBag($bag), $moveCount, $maxMoves) Then ExitLoop
+			Next
+		Next
+	EndIf
+
+	; 4. Last: materials from the bags into their fixed Material storage slots
+	If Not $plan['stopped'] And $world['unlocked']['Material storage'] And $world['slots'][$STORAGE_SORT_MATERIAL_BAG] > 0 Then
+		Local $cands = StorageSortFillCandidates($world, $settings, 'Material storage', 14)
+		For $c = 0 To UBound($cands) - 1
+			$it = $cands[$c]
+			If Not StorageSortIsBag($it['bag']) Then ContinueLoop
+			$cur = StorageSortGetItem($world, $it['bag'], $it['slot'])
+			If Not IsMap($cur) Or $cur['id'] <> $it['id'] Then ContinueLoop
+			$slot = StorageSortFindSlotInPane($world, $STORAGE_SORT_MATERIAL_BAG, $cur, True)
+			If $slot <= 0 Then ContinueLoop
+			StorageSortSimMove($world, $plan, $cur['bag'], $cur['slot'], $STORAGE_SORT_MATERIAL_BAG, $slot, 'material deposit', $moveCount, $maxMoves)
+			If $plan['stopped'] Then ExitLoop
+		Next
+	EndIf
+
+	If Not $plan['stopped'] And $settings['compact_slots'] == True Then
+		StorageSortCompactBags($world, $plan, $settings, $moveCount, $maxMoves)
+	EndIf
+	$plan['world'] = $world
+	Return $plan
+EndFunc
+#EndRegion Full re-sort
+
 #Region Settings JSON
 Func StorageSortSettingsToMap(ByRef $settings)
 	Local $o[]
@@ -876,6 +1218,8 @@ Func StorageSortSettingsFromMap($o)
 	; v38.6: legacy 'after_store' / 'on_run_start' keys are ignored (sorting is manual only)
 	If MapExists($o, 'reserve_slots') Then $s['reserve_slots'] = Number($o['reserve_slots'])
 	If MapExists($o, 'order') Then $s['order'] = $o['order']
+	; v38.13.1: 'By name' never worked (item names are not readable here); old layouts fall back to By type
+	If $s['order'] <> 'By rarity' And $s['order'] <> 'By model ID' Then $s['order'] = 'By type'
 	If MapExists($o, 'merge_stacks') Then $s['merge_stacks'] = $o['merge_stacks'] == True
 	If MapExists($o, 'compact_slots') Then $s['compact_slots'] = $o['compact_slots'] == True
 	If MapExists($o, 'if_full') Then $s['if_full'] = $o['if_full']
@@ -968,6 +1312,40 @@ Func StorageSortUpgradeType($item)
 	Return 'Mods'
 EndFunc
 
+; v38.13.1: every insignia's upgrade dword (Upgrade 0x240 + insignia id), from Utils-Items_Modstructs.au3
+Global Const $STORAGE_SORT_INSIGNIA_STRUCTS[] = [ _
+	$STRUCT_ALL_INSIGNIAS_BLESSED, $STRUCT_ALL_INSIGNIAS_BRAWLERS, $STRUCT_ALL_INSIGNIAS_HERALDS, $STRUCT_ALL_INSIGNIAS_RADIANT, _
+	$STRUCT_ALL_INSIGNIAS_SENTRYS, $STRUCT_ALL_INSIGNIAS_STALWART, $STRUCT_ALL_INSIGNIAS_SURVIVOR, $STRUCT_ASSASSIN_INSIGNIAS_INFILTRATORS, _
+	$STRUCT_ASSASSIN_INSIGNIAS_NIGHTSTALKERS, $STRUCT_ASSASSIN_INSIGNIAS_SABOTEURS, $STRUCT_ASSASSIN_INSIGNIAS_VANGUARDS, $STRUCT_DERVISH_INSIGNIAS_FORSAKEN, _
+	$STRUCT_DERVISH_INSIGNIAS_WINDWALKER, $STRUCT_ELEMENTALIST_INSIGNIAS_AEROMANCER, $STRUCT_ELEMENTALIST_INSIGNIAS_GEOMANCER, $STRUCT_ELEMENTALIST_INSIGNIAS_HYDROMANCER, _
+	$STRUCT_ELEMENTALIST_INSIGNIAS_PRISMATIC, $STRUCT_ELEMENTALIST_INSIGNIAS_PYROMANCER, $STRUCT_MESMER_INSIGNIAS_ARTIFICERS, $STRUCT_MESMER_INSIGNIAS_PRODIGYS, _
+	$STRUCT_MESMER_INSIGNIAS_VIRTUOSOS, $STRUCT_MONK_INSIGNIAS_ANCHORITES, $STRUCT_MONK_INSIGNIAS_DISCIPLES, $STRUCT_MONK_INSIGNIAS_WANDERERS, _
+	$STRUCT_NECROMANCER_INSIGNIAS_BLIGHTERS, $STRUCT_NECROMANCER_INSIGNIAS_BLOODSTAINED, $STRUCT_NECROMANCER_INSIGNIAS_BONELACE, $STRUCT_NECROMANCER_INSIGNIAS_MINION_MASTERS, _
+	$STRUCT_NECROMANCER_INSIGNIAS_TORMENTORS, $STRUCT_NECROMANCER_INSIGNIAS_UNDERTAKERS, $STRUCT_PARAGON_INSIGNIAS_CENTURIONS, $STRUCT_RANGER_INSIGNIAS_BEASTMASTERS, _
+	$STRUCT_RANGER_INSIGNIAS_EARTHBOUND, $STRUCT_RANGER_INSIGNIAS_FROSTBOUND, $STRUCT_RANGER_INSIGNIAS_PYREBOUND, $STRUCT_RANGER_INSIGNIAS_SCOUTS, _
+	$STRUCT_RANGER_INSIGNIAS_STORMBOUND, $STRUCT_RITUALIST_INSIGNIAS_GHOST_FORGE, $STRUCT_RITUALIST_INSIGNIAS_MYSTICS, $STRUCT_RITUALIST_INSIGNIAS_SHAMANS, _
+	$STRUCT_WARRIOR_INSIGNIAS_DREADNOUGHT, $STRUCT_WARRIOR_INSIGNIAS_KNIGHTS, $STRUCT_WARRIOR_INSIGNIAS_LIEUTENANTS, $STRUCT_WARRIOR_INSIGNIAS_SENTINELS, _
+	$STRUCT_WARRIOR_INSIGNIAS_STONEFIST]
+
+; True if $tail (4 hex chars = little-endian identifier) ends a dword of $hex
+Func StorageSortHexHasIdentifier($hex, $tail)
+	Local $position = StringInStr($hex, $tail)
+	While $position > 0
+		If Mod($position - 1, 8) == 4 Then Return True
+		$position = StringInStr($hex, $tail, 0, 1, $position + 1)
+	WEnd
+	Return False
+EndFunc
+
+Func StorageSortHexIsInsignia($hex)
+	If $hex == '' Then Return False
+	Local $struct
+	For $struct In $STORAGE_SORT_INSIGNIA_STRUCTS
+		If HasUpgradeStructInModStruct($hex, $struct) Then Return True
+	Next
+	Return False
+EndFunc
+
 Func StorageSortHexLooksLikeArmorUpgrade($hex)
 	If $hex == '' Then Return False
 	; Identity dwords used by known runes (Vigor family and common all-profession runes)
@@ -980,12 +1358,17 @@ Func StorageSortHexLooksLikeArmorUpgrade($hex)
 	If StringInStr($hex, $STRUCT_ALL_RUNES_RESTORATION) Then Return True
 	If StringInStr($hex, $STRUCT_ALL_RUNES_CLARITY) Then Return True
 	If StringInStr($hex, $STRUCT_ALL_RUNES_PURITY) Then Return True
-	Return False
+	; v38.13.1: profession attribute runes (AttributeRune 0x21E) and the 0x27E rune family (Absorption, Vigor tiers)
+	If StorageSortHexHasIdentifier($hex, 'E821') Then Return True
+	If StorageSortHexHasIdentifier($hex, 'E827') Or StorageSortHexHasIdentifier($hex, 'E927') Or StorageSortHexHasIdentifier($hex, 'EA27') Then Return True
+	Return StorageSortHexIsInsignia($hex)
 EndFunc
 
+; v38.13.1: insignias are recognised by their upgrade id; every other armor upgrade is a rune (was the other way round,
+; so most runes were filed under Insignias)
 Func StorageSortRuneOrInsignia($hex)
-	If StorageSortHexLooksLikeArmorUpgrade($hex) Then Return 'Runes'
-	Return 'Insignias'
+	If StorageSortHexIsInsignia($hex) Then Return 'Insignias'
+	Return 'Runes'
 EndFunc
 
 ; All twelve zodiac fortunes reuse these existing model IDs in subsequent cycles.
@@ -1044,11 +1427,23 @@ Func StorageSortScanPanes()
 		$slots = 0
 		$g = GetBag($bag)
 		If $g <> Null Then $slots = DllStructGetData($g, 'slots')
-		$storage_sort_unlocked[$name] = ($slots > 0)
+		; v38.13.4: the game also reports tabs the account does not own (e.g. tab V on an account with tabs I-IV),
+		; always empty. So a regular tab only counts as open when it holds at least one item.
+		$storage_sort_unlocked[$name] = ($slots > 0) And ($bag == $STORAGE_SORT_MATERIAL_BAG Or StorageSortBagHasItems($bag, $g))
 	Next
 	$storage_sort_scanned = True
 	$storage_sort_lastscan = 'Last: ' & StorageSortTimeNow()
 	Return $storage_sort_scanned
+EndFunc
+
+; True if the bag holds at least one item
+Func StorageSortBagHasItems($bag, $g)
+	If $g == Null Then Return False
+	Local $items = GetBagItemsOf($bag, $g), $i
+	For $i = 0 To UBound($items) - 1
+		If DllStructGetData($items[$i], 'ID') <> 0 Then Return True
+	Next
+	Return False
 EndFunc
 
 Func StorageSortSnapshotFromGame(ByRef $settings)
@@ -1061,11 +1456,8 @@ Func StorageSortSnapshotFromGame(ByRef $settings)
 		$g = GetBag($bag)
 		If $g <> Null Then $slots = DllStructGetData($g, 'slots')
 		$world['slots'][$bag] = $slots
-		If $storage_sort_scanned Then
-			$world['unlocked'][$name] = $storage_sort_unlocked[$name] And $slots > 0
-		Else
-			$world['unlocked'][$name] = ($slots > 0)
-		EndIf
+		; v38.13.4: an empty regular tab is treated as not owned (see StorageSortScanPanes), whatever an older scan said
+		$world['unlocked'][$name] = ($slots > 0) And ($bag == $STORAGE_SORT_MATERIAL_BAG Or StorageSortBagHasItems($bag, $g))
 		If $slots <= 0 Then ContinueLoop
 		Local $bagItems = GetBagItemsOf($bag, $g)
 		For $slot = 1 To $slots
@@ -1074,6 +1466,8 @@ Func StorageSortSnapshotFromGame(ByRef $settings)
 			If $id == 0 Then ContinueLoop
 			$type = StorageSortClassifyItem($raw)
 			$it = StorageSortItem($id, $type, DllStructGetData($raw, 'ModelID'), StorageMoveQuantity($raw, $bag), IsStackable($raw), GetRarity($raw), '', DllStructGetData($raw, 'DyeColor'), StorageSortMaxQty($bag))
+			; v38.13.1: identical upgrades share their mod data, so sorting on it puts the same mods side by side
+			If StorageSortIsUpgradeType($type) Then $it['key'] = GetModStructHex($raw)
 			StorageSortPut($world, $bag, $slot, $it)
 		Next
 	Next
@@ -1091,6 +1485,8 @@ Func StorageSortSnapshotFromGame(ByRef $settings)
 			If $id == 0 Then ContinueLoop
 			$type = StorageSortClassifyItem($raw)
 			$it = StorageSortItem($id, $type, DllStructGetData($raw, 'ModelID'), StorageMoveQuantity($raw, $bag), IsStackable($raw), GetRarity($raw), '', DllStructGetData($raw, 'DyeColor'), StorageSortMaxQty($bag))
+			; v38.13.1: identical upgrades share their mod data, so sorting on it puts the same mods side by side
+			If StorageSortIsUpgradeType($type) Then $it['key'] = GetModStructHex($raw)
 			StorageSortPut($world, $bag, $slot, $it)
 		Next
 	Next
@@ -1112,11 +1508,22 @@ EndFunc
 
 Func StorageMoveWaitTurn()
 	If Not $storage_move_has_last Then Return
-	Local $remaining = $STORAGE_MOVE_MIN_MS - StorageMoveElapsed($storage_move_last)
+	Local $remaining = $storage_move_gap - StorageMoveElapsed($storage_move_last)
 	While $remaining > 0
 		StorageMoveSleep(Ceiling($remaining))
-		$remaining = $STORAGE_MOVE_MIN_MS - StorageMoveElapsed($storage_move_last)
+		$remaining = $storage_move_gap - StorageMoveElapsed($storage_move_last)
 	WEnd
+EndFunc
+
+; Back to the normal pace. Called at the start of Sort now and Empty Tab.
+Func StorageMoveResetPace()
+	$storage_move_gap = $STORAGE_MOVE_MIN_MS
+	$storage_move_fail_reason = ''
+EndFunc
+
+; The game answered late (or not at all): slow down for the rest of this run.
+Func StorageMoveSlowDown()
+	If $storage_move_gap < $STORAGE_MOVE_SLOW_MS Then $storage_move_gap = $STORAGE_MOVE_SLOW_MS
 EndFunc
 
 Func StorageMoveQuantity($item, $bag)
@@ -1125,53 +1532,158 @@ Func StorageMoveQuantity($item, $bag)
 	Return $q
 EndFunc
 
-; One packet, then confirmation or timeout, never a burst/retry. Shared by Sort and Empty Tab.
+; 'bag 2 slot 5', 'tab IV slot 12', 'Material storage slot 3'
+Func StorageMoveSlotName($bag, $slot)
+	If $bag >= 1 And $bag <= 5 Then Return 'bag ' & $bag & ' slot ' & $slot
+	If $bag == $STORAGE_SORT_MATERIAL_BAG Then Return 'Material storage slot ' & $slot
+	Local $pane = StorageSortPaneNameForBag($bag)
+	If $pane <> '' Then Return 'tab ' & $pane & ' slot ' & $slot
+	Return 'bag ' & $bag & ' slot ' & $slot
+EndFunc
+
+; '' while the character is in an outpost, else what went wrong
+Func StorageMoveOfflineReason()
+	If GetMyID() == 0 Then Return 'disconnected from the game (no character loaded)'
+	If GetMapType() <> $ID_OUTPOST Then Return 'left the outpost (the map changed)'
+	Return ''
+EndFunc
+
+; True once the slots show the move as planned (or, with $allowPartial, any part of it)
+Func StorageMoveLanded($id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial)
+	Local $now = GetItemBySlot($fromBag, $fromSlot), $atDest = GetItemBySlot($toBag, $toSlot)
+	If DllStructGetData($atDest, 'ModelID') <> $model Then Return False
+	Local $remaining = 0
+	If DllStructGetData($now, 'ID') == $id Then $remaining = StorageMoveQuantity($now, $fromBag)
+	Local $gained = StorageMoveQuantity($atDest, $toBag) - $destQty
+	If $allowPartial And $gained > 0 And $remaining == $qty - $gained Then Return True
+	Return $remaining == $qty - $amount And $gained == $amount
+EndFunc
+
+; True if both slots still hold exactly what they held before the move was sent
+Func StorageMoveSlotsUnchanged($id, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty)
+	Local $now = GetItemBySlot($fromBag, $fromSlot), $atDest = GetItemBySlot($toBag, $toSlot)
+	If DllStructGetData($now, 'ID') <> $id Or StorageMoveQuantity($now, $fromBag) <> $qty Then Return False
+	Return DllStructGetData($atDest, 'ID') == $destId And StorageMoveQuantity($atDest, $toBag) == $destQty
+EndFunc
+
+; Polls every 50 ms for up to $ms. 1 = landed, 0 = not yet, -1 = disconnected / left the outpost
+Func StorageMoveWaitLanded($ms, $id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial)
+	Local $timer = StorageMoveClock()
+	While StorageMoveElapsed($timer) < $ms
+		StorageMoveSleep(50)
+		If StorageMoveLanded($id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial) Then Return 1
+		If StorageMoveOfflineReason() <> '' Then Return -1
+	WEnd
+	Return 0
+EndFunc
+
+; Plain-words description of a move that did not land as planned
+Func StorageMoveDescribe($id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty, $sends, $waitedMs)
+	Local $from = StorageMoveSlotName($fromBag, $fromSlot), $to = StorageMoveSlotName($toBag, $toSlot)
+	Local $offline = StorageMoveOfflineReason()
+	If $offline <> '' Then Return $offline
+	If StorageMoveSlotsUnchanged($id, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty) Then
+		Return 'the game did not answer: item ' & $id & ' is still in ' & $from & ' and ' & $to & ' is unchanged (sent ' & $sends & _
+			'x, waited ' & Round($waitedMs / 1000) & ' s)'
+	EndIf
+	Local $now = GetItemBySlot($fromBag, $fromSlot), $atDest = GetItemBySlot($toBag, $toSlot)
+	If DllStructGetData($now, 'ID') == $id And StorageMoveQuantity($now, $fromBag) == $qty Then
+		Return 'item ' & $id & ' is still in ' & $from & ', but ' & $to & ' changed to something unexpected'
+	EndIf
+	If DllStructGetData($now, 'ID') == $id Then
+		Return 'item ' & $id & ' only partly moved: ' & StorageMoveQuantity($now, $fromBag) & ' of ' & $qty & ' left in ' & $from
+	EndIf
+	If DllStructGetData($atDest, 'ModelID') <> $model Then
+		Return 'item ' & $id & ' left ' & $from & ', but ' & $to & ' does not hold it (the game put it somewhere else or swapped items)'
+	EndIf
+	Return 'item ' & $id & ' moved from ' & $from & ' to ' & $to & ', but not in the planned quantity'
+EndFunc
+
+; One move at a time, then confirmation. If the game is slow: wait a bit longer, then (only if neither slot changed at
+; all) send the same move once more. Never a burst. Shared by Sort and Empty Tab. On False, $storage_move_fail_reason
+; says what went wrong. Material moves ($allowPartial) are not extended or re-sent: a full material slot also never
+; changes, and it is skipped by the caller.
 Func StorageMoveConfirmed($item, $fromBag, $fromSlot, $toBag, $toSlot, $amount = 0, $allowPartial = False)
-	If $storage_move_busy Then Return False
+	$storage_move_fail_reason = ''
+	If $storage_move_busy Then
+		$storage_move_fail_reason = 'another move was still in progress'
+		Return False
+	EndIf
 	$storage_move_busy = True
 	StorageMoveWaitTurn()
 	Local $source = GetItemBySlot($fromBag, $fromSlot), $dest = GetItemBySlot($toBag, $toSlot)
 	Local $id = DllStructGetData($item, 'ID'), $qty = StorageMoveQuantity($source, $fromBag)
-	If $id == 0 Or DllStructGetData($source, 'ID') <> $id Or GetMapType() <> $ID_OUTPOST Or GetMyID() == 0 Then
+	If $id == 0 Or DllStructGetData($source, 'ID') <> $id Then
+		$storage_move_fail_reason = 'item ' & $id & ' was no longer in ' & StorageMoveSlotName($fromBag, $fromSlot)
 		$storage_move_busy = False
 		Return False
 	EndIf
-	Local $destQty = StorageMoveQuantity($dest, $toBag), $model = DllStructGetData($source, 'ModelID')
+	$storage_move_fail_reason = StorageMoveOfflineReason()
+	If $storage_move_fail_reason <> '' Then
+		$storage_move_busy = False
+		Return False
+	EndIf
+	Local $destId = DllStructGetData($dest, 'ID'), $destQty = StorageMoveQuantity($dest, $toBag), $model = DllStructGetData($source, 'ModelID')
 	If $amount <= 0 Then
 		$amount = $qty
-		If DllStructGetData($dest, 'ID') <> 0 Then $amount = _Min($amount, 250 - $destQty)
+		If $destId <> 0 Then $amount = _Min($amount, 250 - $destQty)
 	EndIf
 	If $amount <= 0 Then
+		$storage_move_fail_reason = 'the stack in ' & StorageMoveSlotName($toBag, $toSlot) & ' is already full'
 		$storage_move_busy = False
 		Return False
 	EndIf
-	MoveItem($source, $toBag, $toSlot)
-	; Measure from dispatch completion (conservative), across calls/plans/partial merges too.
-	$storage_move_last = StorageMoveClock()
-	$storage_move_has_last = True
-	Local $timer = StorageMoveClock(), $now, $atDest, $remaining, $ok = False
-	While StorageMoveElapsed($timer) < $STORAGE_MOVE_TIMEOUT_MS
-		StorageMoveSleep(50)
-		$now = GetItemBySlot($fromBag, $fromSlot)
-		$atDest = GetItemBySlot($toBag, $toSlot)
-		$remaining = DllStructGetData($now, 'ID') == $id ? StorageMoveQuantity($now, $fromBag) : 0
-		Local $gained = StorageMoveQuantity($atDest, $toBag) - $destQty
-		If $allowPartial And $gained > 0 And $remaining == $qty - $gained And DllStructGetData($atDest, 'ModelID') == $model Then
+	Local $maxSends = $allowPartial ? 1 : 2
+	Local $sends = 0, $waited = 0, $r, $ok = False
+	While True
+		MoveItem($source, $toBag, $toSlot)
+		$sends += 1
+		; Measure from dispatch completion (conservative), across calls/plans/partial merges too.
+		$storage_move_last = StorageMoveClock()
+		$storage_move_has_last = True
+		$r = StorageMoveWaitLanded($STORAGE_MOVE_TIMEOUT_MS, $id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial)
+		$waited += $STORAGE_MOVE_TIMEOUT_MS
+		If $r == 0 And Not $allowPartial Then
+			; Late answer: keep watching the same slots a little longer before calling it a failure
+			$r = StorageMoveWaitLanded($STORAGE_MOVE_LATE_MS, $id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial)
+			$waited += $STORAGE_MOVE_LATE_MS
+			If $r <> 0 Then StorageMoveSlowDown()
+		EndIf
+		If $r == 1 Then
 			$ok = True
 			ExitLoop
 		EndIf
-		If $remaining == $qty - $amount And DllStructGetData($atDest, 'ModelID') == $model And $gained == $amount Then
+		If $r == -1 Or $sends >= $maxSends Then ExitLoop
+		; Re-send only if the first one clearly never happened
+		If Not StorageMoveSlotsUnchanged($id, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty) Then ExitLoop
+		StorageMoveSlowDown()
+		StorageMoveSleep($STORAGE_MOVE_RESEND_PAUSE_MS)
+		$waited += $STORAGE_MOVE_RESEND_PAUSE_MS
+		If StorageMoveLanded($id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destQty, $amount, $allowPartial) Then
 			$ok = True
 			ExitLoop
 		EndIf
+		If StorageMoveOfflineReason() <> '' Then ExitLoop
+		If Not StorageMoveSlotsUnchanged($id, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty) Then ExitLoop
+		$source = GetItemBySlot($fromBag, $fromSlot)
 	WEnd
+	If Not $ok Then $storage_move_fail_reason = StorageMoveDescribe($id, $model, $fromBag, $fromSlot, $toBag, $toSlot, $qty, $destId, $destQty, $sends, $waited)
 	$storage_move_busy = False
 	Return $ok
 EndFunc
 
+; Runs the plan. Logs nothing per move: only errors (with what went wrong) and one summary line at the end.
+; Stopping (error or Stop button) is safe to resume: Sort now re-plans from the game, and panes that are already in
+; order need no moves, so finished work is never redone.
 Func StorageSortExecutePlan(ByRef $plan)
-	Local $moves = $plan['moves'], $i, $m, $item, $dest, $done = 0
-	For $i = 0 To UBound($moves) - 1
+	Local $moves = $plan['moves'], $i, $m, $item, $dest, $done = 0, $total = UBound($moves)
+	Local $matSkipped = '', $matSkippedCount = 0
+	For $i = 0 To $total - 1
+		If $storage_sort_stop_requested Then
+			Info('[Storage Sort] Stopped by you: ' & $done & ' of ' & $total & ' moved. Press Sort now to carry on from here.')
+			StorageSortReportMaterialSkips($matSkippedCount, $matSkipped)
+			Return False
+		EndIf
 		$m = $moves[$i]
 		$item = GetItemBySlot($m['fromBag'], $m['fromSlot'])
 		$dest = GetItemBySlot($m['toBag'], $m['toSlot'])
@@ -1179,30 +1691,48 @@ Func StorageSortExecutePlan(ByRef $plan)
 		Local $toMat = ($m['toBag'] == $STORAGE_SORT_MATERIAL_BAG)
 		If DllStructGetData($item, 'ID') <> $m['id'] Or StorageMoveQuantity($item, $m['fromBag']) <> $m['source_qty'] Or _
 			((Not $toMat) And (DllStructGetData($dest, 'ID') <> $m['dest_id'] Or StorageMoveQuantity($dest, $m['toBag']) <> $m['dest_qty'])) Then
-			Warn('[Storage Sort] Storage changed since planning; stopped. Scan and sort again.')
+			Warn('[Storage Sort] Stopped: ' & $done & ' of ' & $total & ' moved, 1 error: ' & StorageMoveSlotName($m['fromBag'], $m['fromSlot']) & _
+				' or ' & StorageMoveSlotName($m['toBag'], $m['toSlot']) & ' changed since the sort started (moved by hand?). Press Sort now to carry on from here.')
+			StorageSortReportMaterialSkips($matSkippedCount, $matSkipped)
 			Return False
 		EndIf
 		If $toMat Then
 			; Material storage: capacity is not readable, so take what the slot accepts; a full slot is skipped, not fatal
 			If Not StorageMoveConfirmed($item, $m['fromBag'], $m['fromSlot'], $m['toBag'], $m['toSlot'], $m['source_qty'], True) Then
-				If GetMapType() <> $ID_OUTPOST Or GetMyID() == 0 Then
-					Warn('[Storage Sort] Left the outpost or disconnected; stopped after ' & $done & ' move(s).')
+				If StorageMoveOfflineReason() <> '' Then
+					Warn('[Storage Sort] Stopped: ' & $done & ' of ' & $total & ' moved, 1 error: ' & StorageMoveOfflineReason() & '.')
+					StorageSortReportMaterialSkips($matSkippedCount, $matSkipped)
 					Return False
 				EndIf
-				Warn('[Storage Sort] Material storage did not accept item ' & $m['id'] & ' (slot full?) - left in bag ' & $m['fromBag'])
+				$matSkippedCount += 1
+				If $matSkippedCount <= 5 Then $matSkipped &= ($matSkipped == '' ? '' : ', ') & StorageMoveSlotName($m['fromBag'], $m['fromSlot'])
 				ContinueLoop
 			EndIf
 			$done += 1
 			ContinueLoop
 		EndIf
 		If Not StorageMoveConfirmed($item, $m['fromBag'], $m['fromSlot'], $m['toBag'], $m['toSlot'], $m['amount']) Then
-			Warn('[Storage Sort] Move not confirmed (or disconnected); stopped after ' & $done & ' move(s).')
+			Warn('[Storage Sort] Stopped: ' & $done & ' of ' & $total & ' moved, 1 error: ' & $storage_move_fail_reason & '. Press Sort now to carry on from here.')
+			StorageSortReportMaterialSkips($matSkippedCount, $matSkipped)
 			Return False
 		EndIf
 		$done += 1
 	Next
-	Info('[Storage Sort] Applied ' & $done & ' move(s), minimum 100 ms apart')
+	StorageSortReportMaterialSkips($matSkippedCount, $matSkipped)
+	Local $left = UBound($plan['leftovers'])
+	Local $summary = '[Storage Sort] Done: ' & $done & ' moved'
+	If $matSkippedCount > 0 Then $summary &= ', ' & $matSkippedCount & ' material(s) left in bags'
+	If $left > 0 Then $summary &= ', ' & $left & ' item(s) with no room'
+	If $matSkippedCount = 0 And $left = 0 Then $summary &= ', 0 errors'
+	Info($summary)
 	Return True
+EndFunc
+
+; One warning for all materials Material storage did not take (slot full), instead of one line per item
+Func StorageSortReportMaterialSkips($count, $slots)
+	If $count <= 0 Then Return
+	Local $more = ($count > 5) ? ' and ' & ($count - 5) & ' more' : ''
+	Warn('[Storage Sort] Material storage did not take ' & $count & ' material(s) (slot full?), left in ' & $slots & $more)
 EndFunc
 
 ; Material storage capacity depends on account upgrades and cannot be read; the executor confirms what was accepted
@@ -1237,11 +1767,28 @@ EndFunc
 
 ;~ Public entry used by Sort now and by the optional town-pass hooks. $reason is a log label.
 Func StorageSortNow($reason = 'Sort now')
+	; v38.13.1: a click on the button during a sort means Stop (caught in WM_COMMAND_Handler). Its own OnEvent call can
+	; arrive right after the sort ends; ignore that one so the sort does not start again.
+	If $storage_sort_click_while_busy Then
+		$storage_sort_click_while_busy = False
+		If TimerDiff($storage_sort_ended) < 1500 Then Return False
+	EndIf
 	If $storage_sort_busy Then Return False
 	$storage_sort_busy = True
+	$storage_sort_stop_requested = False
+	StorageSortSetButtons('Stop sort')
 	Local $result = StorageSortNowInternal($reason)
+	StorageSortSetButtons('Sort now')
 	$storage_sort_busy = False
+	$storage_sort_ended = TimerInit()
 	Return $result
+EndFunc
+
+;~ v38.13.1: WM_COMMAND_Handler calls this when Sort now / Stop sort is clicked
+Func StorageSortButtonClicked()
+	If Not $storage_sort_busy Then Return
+	$storage_sort_stop_requested = True
+	$storage_sort_click_while_busy = True
 EndFunc
 
 Func StorageSortNowInternal($reason)
@@ -1273,9 +1820,10 @@ Func StorageSortNowInternal($reason)
 	Sleep(500 + GetPing())
 	StorageSortScanPanes()
 	StorageSortPresetMaterials($storage_sort_applied)
-	Info('[Storage Sort] Deposit All Materials is not wired in this GWA2; using confirmed, paced per-item material moves (fixed slots).')
+	StorageMoveResetPace()
 	Local $world = StorageSortSnapshotFromGame($storage_sort_applied)
-	Local $plan = StorageSortPlan($world, $storage_sort_applied)
+	; v38.13.2: full re-sort of every storage tab (the old pane-by-pane StorageSortPlan is kept for reference)
+	Local $plan = StorageSortPlanFull($world, $storage_sort_applied)
 	Local $logs = $plan['logs'], $L
 	For $L = 0 To UBound($logs) - 1
 		Info('[Storage Sort] ' & $logs[$L])
@@ -1288,8 +1836,12 @@ Func StorageSortNowInternal($reason)
 		EndIf
 		Return True
 	EndIf
-	Info('[Storage Sort] ' & $reason & ': ' & UBound($plan['moves']) & ' move(s)')
-	If Not StorageSortExecutePlan($plan) Then Return False
+	Info('[Storage Sort] ' & $reason & ': ' & UBound($plan['moves']) & ' move(s) planned. Click Stop sort to stop.')
+	If Not StorageSortExecutePlan($plan) Then
+		ItemsPanelRefresh(True)
+		Return False
+	EndIf
+	If $plan['stopped'] Then Warn('[Storage Sort] Not finished: ' & $plan['stop_reason'])
 	Local $left = $plan['leftovers']
 	If UBound($left) > 0 Then
 		Local $j

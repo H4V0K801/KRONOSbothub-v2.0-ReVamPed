@@ -77,6 +77,8 @@ Global $BUILD_PW_AGGRESSIVE_REFRAIN = -1
 ;~ Set up HR build: learn the build, register HR maintenance, set combat function.
 ;~ Overwrites the default combat function on both option maps so all MoveAggro* calls use it.
 Func SetupHRBuild()
+	; Forget the slots of a previous skillbar: a skill that is no longer on the bar must not keep its old slot number
+	ResetHRBuildSlots()
 	Local $skillbar = GetSkillbar(0)
 	For $i = 1 To 8
 		Local $skillID = DllStructGetData($skillbar, 'SkillID' & $i)
@@ -122,10 +124,9 @@ Func SetupHRBuild()
 				$BUILD_PW_AGGRESSIVE_REFRAIN = $i
 			Case $ID_MIGHTY_THROW
 				$BUILD_PW_MIGHTY_THROW = $i
-			Case $ID_TO_THE_LIMIT
-				$BUILD_PW_TO_THE_LIMIT = $i
 			Case Else
-				Error('The skill ' & $i & ' is not recognised in a HR build.')
+				; Not an error: any other skill (res signet, ...) is simply not used by the HR logic
+				Debug('The skill ' & $i & ' is not used by the HR build logic.')
 		EndSwitch
 	Next
 
@@ -221,6 +222,8 @@ Func HRPhaseApplyParty()
 	Local $refrain = Null
 	Local $refrainTarget = Null
 	Local $myID = GetMyID()
+	Local $peerEffectsRead = False
+	Local $peerEffectsMaps[0]
 	For $offset = 0 To $partySize - 1
 		Local $index = Mod($next + $offset, $partySize)
 		Local $agent = $party[$index]
@@ -230,8 +233,13 @@ Func HRPhaseApplyParty()
 		Local $effects = Null
 		If Not IsMine($agent) Then
 			; If an agent is not ours (another player or his heroes) we try the shared memories
-			For $key In MapKeys($sharedMemoryHandlesMap)
-				Local $map = ReadHeroesEffectsFromSharedMemory($key)
+			; Peer blocks are read once per tick (they were re-parsed for every foreign agent), and only peer blocks:
+			; master/slave blocks have no 'data' field
+			If Not $peerEffectsRead Then
+				$peerEffectsMaps = ReadAllPeersHeroesEffects()
+				$peerEffectsRead = True
+			EndIf
+			For $map In $peerEffectsMaps
 				$effects = $map[$agentID]
 				; Effects found, no need to check other blocks
 				If $effects <> Null Then ExitLoop
@@ -261,6 +269,41 @@ Func HRPhaseApplyParty()
 	Next
 	If $refrainTarget <> Null Then UseSkillEx($refrain, $refrainTarget)
 	Return $HR_PHASE_APPLY_PARTY
+EndFunc
+
+
+;~ Effects maps of every peer shared memory block (other Hub instances), read once
+Func ReadAllPeersHeroesEffects()
+	Local $maps[0]
+	For $key In MapKeys($sharedMemoryHandlesMap)
+		If StringLeft($key, StringLen($SLAVE_BROADCAST)) <> $SLAVE_BROADCAST Then ContinueLoop
+		If $sharedMemoryHandlesMap[$key] == Null Then ContinueLoop
+		ReDim $maps[UBound($maps) + 1]
+		$maps[UBound($maps) - 1] = ReadHeroesEffectsFromSharedMemory($key)
+	Next
+	Return $maps
+EndFunc
+
+
+;~ All HR build slots back to 'not on the bar'
+Func ResetHRBuildSlots()
+	$BUILD_PW_HEROIC_REFRAIN = -1
+	$BUILD_PW_THEYRE_ON_FIRE = -1
+	$BUILD_PW_STAND_YOUR_GROUND = -1
+	$BUILD_PW_THERES_NOTHING_TO_FEAR = -1
+	$BUILD_PW_CANT_TOUCH_THIS = -1
+	$BUILD_PW_EBON_BATTLE_STANDARD_OF_WISDOM = -1
+	$BUILD_PW_MIGHTY_THROW = -1
+	$BUILD_PW_ARIA_OF_RESTORATION = -1
+	$BUILD_PW_BALLAD_OF_RESTORATION = -1
+	$BUILD_PW_ARIA_OF_ZEAL = -1
+	$BUILD_PW_BURNING_REFRAIN = -1
+	$BUILD_PW_BLADETURN_REFRAIN = -1
+	$BUILD_PW_SAVE_YOURSELVES = -1
+	$BUILD_PW_TO_THE_LIMIT = -1
+	$BUILD_PW_FOR_GREAT_JUSTICE = -1
+	$BUILD_PW_NATURAL_TEMPER = -1
+	$BUILD_PW_AGGRESSIVE_REFRAIN = -1
 EndFunc
 
 

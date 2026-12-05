@@ -1318,7 +1318,7 @@ EndFunc
 ;~ 7 Unclaimed_Items, 8-21 Storage_1..Storage_14; GWToolbox docs: "The anniversary storage pane (Storage 14)").
 Global Const $STORAGE_TAB_NAMES[] = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'Anniversary']
 Global Const $STORAGE_TAB_FIRST_BAG = 8
-; random pause between two moves (ms) - human-like pace, also gives the server time to answer
+; v38.13.3: no longer used (Empty Tab is paced by the shared Storage Sort move gate); kept for older callers
 Global Const $EMPTY_TAB_MOVE_PAUSE_MS = 600
 Global Const $EMPTY_TAB_MOVE_TIMEOUT_MS = 3000
 
@@ -1354,6 +1354,7 @@ Func EmptyStorageBag($bagIndex, $tabLabel)
 	EndIf
 	Local $lastInventoryBag = _Min($bags_count, 4)
 	Info('[Empty Tab] Emptying storage tab ' & $tabLabel & ' (bag ' & $bagIndex & ', ' & $slots & ' slots) into bags 1-' & $lastInventoryBag)
+	StorageMoveResetPace()
 	Local $emptied = 0, $items = 0
 	For $slot = 1 To $slots
 		Local $item = GetItemBySlot($bagIndex, $slot)
@@ -1369,11 +1370,11 @@ Func EmptyStorageBag($bagIndex, $tabLabel)
 				Warn('[Empty Tab] Inventory full - stopped at tab ' & $tabLabel & ' slot ' & $slot & '. Emptied ' & $emptied & ' slot(s); the rest stays in storage.')
 				Return $emptied
 			Case 'failed'
-				Warn('[Empty Tab] The game did not confirm moving the item in tab ' & $tabLabel & ' slot ' & $slot & ' (lag?) - stopped. Emptied ' & $emptied & ' slot(s).')
+				Warn('[Empty Tab] Stopped at tab ' & $tabLabel & ' slot ' & $slot & ': ' & $storage_move_fail_reason & '. Emptied ' & $emptied & ' slot(s).')
 				Return $emptied
 		EndSwitch
 		$emptied += 1
-		RandomSleep($EMPTY_TAB_MOVE_PAUSE_MS)
+		; v38.13.3: no extra pause here - the shared move gate already keeps moves 0.3 s apart (0.6 s once the game is slow)
 	Next
 	If $items == 0 Then
 		Info('[Empty Tab] Storage tab ' & $tabLabel & ' is already empty')
@@ -1400,7 +1401,6 @@ Func MoveStorageItemToInventory($item, $bagIndex, $slot, $lastInventoryBag)
 				If Not StorageMoveConfirmed($item, $bagIndex, $slot, $invBag, $invSlot) Then Return 'failed'
 				$item = GetItemBySlot($bagIndex, $slot)
 				If DllStructGetData($item, 'ID') <> $itemID Then Return 'moved'
-				RandomSleep($EMPTY_TAB_MOVE_PAUSE_MS / 2)
 			Next
 		Next
 	EndIf
@@ -2283,20 +2283,21 @@ Func BalanceCharacterGold($goldAmount, $mode = 0)
 		Local $goldToDeposit = $goldCharacter - $goldAmount
 		If $goldStorage > (1000000 - $goldToDeposit) Then
 			Warn('Too much moneyz in Xunlai, you are a rich bitch.')
-		Else
-			DepositGold($goldToDeposit)
-			Info('Deposited gold')
+			; Nothing was moved: report it (was Return True in every branch)
+			Return False
 		EndIf
+		DepositGold($goldToDeposit)
+		Info('Deposited gold')
 		Return True
 	ElseIf $goldCharacter < $goldAmount And $mode <> 2 Then
 		; We want to withdraw
 		Local $goldToWithdraw = $goldAmount - $goldCharacter
 		If $goldStorage < ($goldToWithdraw) Then
 			Warn('Not enough moneyz in Xunlai, you poor bastard.')
-		Else
-			WithdrawGold($goldToWithdraw)
-			Info('Withdrawn gold')
+			Return False
 		EndIf
+		WithdrawGold($goldToWithdraw)
+		Info('Withdrawn gold')
 		Return True
 	Else
 		Warn('Cannot balance characters gold.')
@@ -2310,11 +2311,8 @@ Func DepositGold($amount = 0)
 	Local $storageGold = GetGoldStorage()
 	Local $characterGold = GetGoldCharacter()
 
-	If $amount > 0 And $characterGold >= $amount Then
-		$amount = $amount
-	Else
-		$amount = $characterGold
-	EndIf
+	; Deposit everything if no/too large amount is requested (the other branch was a no-op '$amount = $amount')
+	If $amount <= 0 Or $characterGold < $amount Then $amount = $characterGold
 	If $storageGold + $amount > 1000000 Then $amount = 1000000 - $storageGold
 	ChangeGold($characterGold - $amount, $storageGold + $amount)
 EndFunc
@@ -2346,9 +2344,10 @@ Func PickUpItems($survivalFunction = Null, $shouldPickItem = DefaultShouldPickIt
 	Local $deadlock
 	Local $agents = GetAgentArray($ID_AGENT_TYPE_ITEM)
 	Local $me = GetMyAgent()
+	Local $myID = DllStructGetData($me, 'ID')
 	For $agent In $agents
 		If IsPlayerDead() Then Return
-		If Not GetCanPickUp($agent) Then ContinueLoop
+		If Not GetCanPickUpForPlayer($agent, $myID) Then ContinueLoop
 		If GetDistance($me, $agent) > $range Then ContinueLoop
 
 		$agentID = DllStructGetData($agent, 'ID')
@@ -2357,11 +2356,19 @@ Func PickUpItems($survivalFunction = Null, $shouldPickItem = DefaultShouldPickIt
 		If ($shouldPickItem($item)) Then
 			If $survivalFunction <> Null Then $survivalFunction()
 			If Not GetAgentExists($agentID) Then ContinueLoop
+			; Inventory full: the item can never be picked, do not wait 10 s on each remaining item
+			; (gold and stackables may still fit, so they are always tried)
+			If CountSlots(1, $bags_count) == 0 And DllStructGetData($item, 'ModelID') <> $ID_MONEY And Not IsStackable($item) Then
+				WarnOnce('Inventory full - skipping item pickup')
+				ContinueLoop
+			EndIf
 			PickUpItem($item)
 			$deadlock = TimerInit()
 			While IsPLayerAlive() And GetAgentExists($agentID) And TimerDiff($deadlock) < 10000
 				PingSleep(100)
 			WEnd
+			; Picking up walks the player: measure the next items from where we are now, not from the start
+			$me = GetMyAgent()
 		EndIf
 	Next
 
@@ -2380,6 +2387,13 @@ EndFunc
 ;~ Tests if you can pick up an item.
 Func GetCanPickUp($agent)
 	Return GetAssignedToMe($agent) Or DllStructGetData($agent, 'Owner') = 0
+EndFunc
+
+
+;~ Same as GetCanPickUp but with the player ID read once by the caller (GetMyID() per item agent is a memory read)
+Func GetCanPickUpForPlayer($agent, $myID)
+	Local $owner = DllStructGetData($agent, 'Owner')
+	Return $owner == $myID Or $owner = 0
 EndFunc
 #EndRegion Loot items
 
@@ -2715,14 +2729,18 @@ Func GetInventoryItemCount($itemID)
 	Local $amountItem = 0
 	Local $bag
 	Local $item
+	; Hoisted: the dye test does not depend on the slot
+	Local $isDye = $MAP_DYES[$itemID] <> Null
 	For $i = 1 To $bags_count
 		$bag = GetBag($i)
 		Local $bagSize = DllStructGetData($bag, 'Slots')
 		Local $bagItems = GetBagItemsOf($i, $bag)
+		; Guard: never index past what GetBagItemsOf actually returned
+		If $bagSize > UBound($bagItems) Then $bagSize = UBound($bagItems)
 		For $j = 1 To $bagSize
 			$item = $bagItems[$j - 1]
 
-			If $MAP_DYES[$itemID] <> Null Then
+			If $isDye Then
 				If (DllStructGetData($item, 'ModelID') == $ID_DYES) And (DllStructGetData($item, 'DyeColor') == $itemID) Then $amountItem += DllStructGetData($item, 'Quantity')
 			Else
 				If DllStructGetData($item, 'ModelID') == $itemID Then $amountItem += DllStructGetData($item, 'Quantity')
@@ -2735,13 +2753,15 @@ EndFunc
 
 ;~ Count quantity of each item in inventory, specified in provided array of items
 ;~ Returns a corresponding array of counters, of the same size as provided array
-Func CountTheseItems($itemArray)
+Func CountTheseItems($itemArray, $lastBag = 5)
 	Local $arraySize = UBound($itemArray)
 	Local $counts[$arraySize]
-	For $bagIndex = 1 To 5
+	For $bagIndex = 1 To $lastBag
 		Local $bag = GetBag($bagIndex)
 		Local $slots = DllStructGetData($bag, 'Slots')
 		Local $bagItems = GetBagItemsOf($bagIndex, $bag)
+		; Guard: never index past what GetBagItemsOf actually returned
+		If $slots > UBound($bagItems) Then $slots = UBound($bagItems)
 		For $slot = 1 To $slots
 			Local $item = $bagItems[$slot - 1]
 			Local $itemID = DllStructGetData($item, 'ModelID')
@@ -3467,10 +3487,11 @@ EndFunc
 ;~ Returns true if a table exists
 Func TableExists($table)
 	Local $queryResult, $row, $tableName = ''
-	SQLQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='" & $table & "';", $queryResult)
+	SQLQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='" & SQLEscape($table) & "';", $queryResult)
 	While _SQLite_FetchData($queryResult, $row) = $SQLITE_OK
 		$tableName = $row[0]
 	WEnd
+	_SQLite_QueryFinalize($queryResult)
 	Return $tableName <> ''
 EndFunc
 
@@ -3482,6 +3503,7 @@ Func TableIsEmpty($table)
 	While _SQLite_FetchData($queryResult, $row) = $SQLITE_OK
 		$rowCount = $row[0]
 	WEnd
+	_SQLite_QueryFinalize($queryResult)
 	Return $rowCount == 0
 EndFunc
 
@@ -3498,7 +3520,17 @@ EndFunc
 Func SQLExecute($query)
 	Debug($query)
 	Local $result = _SQLite_Exec($sqlite_db, $query)
-	If $result <> 0 Then Error('Query failed ! Failure on : ' & @CRLF & $query & @CRLF & @error)
+	If $result <> 0 Then
+		Error('Query failed ! Failure on : ' & @CRLF & $query & @CRLF & @error)
+		Return $FAIL
+	EndIf
+	Return $SUCCESS
+EndFunc
+
+
+;~ Escape a value for use inside a '...' SQL string literal (item names such as "Zaishen's ..." broke the whole INSERT)
+Func SQLEscape($value)
+	Return StringReplace($value, "'", "''")
 EndFunc
 #EndRegion Database Utils
 
@@ -3511,6 +3543,7 @@ Func StoreAllItemsData()
 	Info('Scanning and storing all items data')
 	SQLExecute('BEGIN;')
 	$insertQuery = 'INSERT INTO ' & $TABLE_DATA_RAW & ' VALUES' & @CRLF
+	Local $rowCount = 0
 	For $bagIndex = 1 To $bags_count
 		Local $bag = GetBag($bagIndex)
 		For $i = 1 To DllStructGetData($bag, 'slots')
@@ -3527,21 +3560,32 @@ Func StoreAllItemsData()
 			$insertQuery &= (IsWeapon($item) ? GetItemMaxDmg($item) : 'NULL') & ', '
 			$insertQuery &= (IsWeapon($item) ? GetItemReq($item) : 'NULL') & ', '
 			$insertQuery &= (IsWeapon($item) ? GetItemAttribute($item) : 'NULL') & ", '"
-			$insertQuery &= DllStructGetData($item, 'nameString') & "', '"
+			$insertQuery &= SQLEscape(DllStructGetData($item, 'nameString')) & "', '"
 			$insertQuery &= (IsInscribable($item) ? 0 : 1) & "', '"
-			$insertQuery &= GetModStruct($item) & "', "
+			$insertQuery &= SQLEscape(GetModStruct($item)) & "', "
 			$insertQuery &= DllStructGetData($item, 'quantity') & ', '
 			$insertQuery &= GetOrDefault(DllStructGetData($item, 'value'), 0) & ', '
 			$insertQuery &= GetRarity($item) & ', '
 			$insertQuery &= DllStructGetData($item, 'DyeColor') & ', '
 			$insertQuery &= DllStructGetData($item, 'ID')
 			$insertQuery &= '),' & @CRLF
+			$rowCount += 1
 			Sleep(50)
 		Next
 	Next
 
+	; Empty inventory: 'INSERT ... VALUES ;' is invalid SQL
+	If $rowCount == 0 Then
+		SQLExecute('ROLLBACK;')
+		Info('No items to store')
+		Return
+	EndIf
 	$insertQuery = StringLeft($insertQuery, StringLen($insertQuery) - 3) & @CRLF & ';'
-	SQLExecute($insertQuery)
+	If SQLExecute($insertQuery) == $FAIL Then
+		; Do not COMMIT a failed batch (and do not build the derived data on it)
+		SQLExecute('ROLLBACK;')
+		Return
+	EndIf
 	SQLExecute('COMMIT;')
 
 	AddToFilledData($batchID)
@@ -3605,6 +3649,7 @@ Func GetPreviousBatchID()
 	While _SQLite_FetchData($queryResult, $row) = $SQLITE_OK
 		$lastBatchID = $row[0]
 	WEnd
+	_SQLite_QueryFinalize($queryResult)
 	Return $lastBatchID
 EndFunc
 
@@ -3661,6 +3706,7 @@ Func UpdateNewUpgrades($upgradeType)
 	While _SQLite_FetchData($queryResult, $row) = $SQLITE_OK
 		$mapItemStruct = AppendArrayMap($mapItemStruct, $row[0] & '|' & $row[1] & '|' & $row[2], $row[3])
 	WEnd
+	_SQLite_QueryFinalize($queryResult)
 
 	Local $osWeaponUpgradeTypes = MapKeys($mapItemStruct)
 	For $OSWeaponUpgradeType In $osWeaponUpgradeTypes
@@ -3668,7 +3714,7 @@ Func UpdateNewUpgrades($upgradeType)
 		Local $bananaSplit = StringSplit($OSWeaponUpgradeType, '|')
 
 		$query = 'UPDATE ' & $TABLE_LOOKUP_UPGRADES & @CRLF _
-			& "	SET hexa = '" & $modStruct & "' WHERE OS = " & $bananaSplit[1] & " AND upgrade_type = '" & $upgradeType & "' AND weapon = " & $bananaSplit[2] & " AND effect = '" & $bananaSplit[3] & "';"
+			& "	SET hexa = '" & SQLEscape($modStruct) & "' WHERE OS = " & $bananaSplit[1] & " AND upgrade_type = '" & $upgradeType & "' AND weapon = " & $bananaSplit[2] & " AND effect = '" & SQLEscape($bananaSplit[3]) & "';"
 		SQLExecute($query)
 	Next
 EndFunc

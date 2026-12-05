@@ -140,7 +140,8 @@ EndFunc
 
 
 Func SetupTeamMagmasChestFarm()
-	If IsTeamAutoSetup() Then Return True
+	; Was 'Return True': True == 1 == $FAIL, so with automatic team setup the caller treated setup as failed
+	If IsTeamAutoSetup() Then Return $SUCCESS
 
 	Info('Setting up team according to default settings')
 	RandomSleep(500)
@@ -181,10 +182,14 @@ Func MagmasChestFarmLoop()
 	For $leg In GetMagmasWaypoints()
 		If $leg['flagX'] <> Null Then CommandAll($leg['flagX'], $leg['flagY'])
 		If $leg['runX'] <> Null Then
-			If MagmasChestRun($leg['runX'], $leg['runY']) == $FAIL Then Return $FAIL
+			If MagmasChestRun($leg['runX'], $leg['runY']) == $FAIL Then
+				; Do not leave the healing Adlib registered after the run ends
+				UnregisterBurstHealingUnit()
+				Return $FAIL
+			EndIf
 		EndIf
 		Info($leg['label'])
-		$openedChests += FindAndOpenChests($MAGMAS_CHEST_RANGE, MagmasDefendFunctionForChests, UnblockToOpenChest) ? 1 : 0
+		$openedChests += FindAndOpenChests($MAGMAS_CHEST_RANGE, MagmasDefendFunctionForChests, UnblockToOpenChest)
 	Next
 
 	UnregisterBurstHealingUnit()
@@ -267,6 +272,11 @@ Func MagmasChestRun($X, $Y)
 		$me = GetMyAgent()
 		If IsPlayerDead() Then Return $FAIL
 	WEnd
+	; The loop also ends when the stuck budget is spent: that is a failure, not an arrival
+	If GetDistanceToPoint($me, $X, $Y) > $MAGMAS_ARRIVAL_DISTANCE Then
+		Notice('Blocked too long - waypoint not reached')
+		Return $FAIL
+	EndIf
 	Return $SUCCESS
 EndFunc
 
@@ -329,7 +339,10 @@ Func MagmasDefendFunction($X, $Y, $force = False)
 	Local $me = GetMyAgent()
 	Local $target = GetNearestEnemyToAgent($me)
 	Local $enemiesAreNear = ($target <> Null And GetDistance($me, $target) < $RANGE_SPELLCAST)
-	Local $needSf = ($force Or $enemiesAreNear Or ($X <> 0 And AreFoesInFront($X, $Y)))
+	; Shadow Form remaining time first: the foe-in-front scan (a full foe scan) is only needed when SF is due
+	Local $sfRemaining = GetEffectTimeRemaining($ID_SHADOW_FORM)
+	Local $needSf = False
+	If $sfRemaining < $MAGMAS_SF_RECAST_MS Then $needSf = ($force Or $enemiesAreNear Or ($X <> 0 And AreFoesInFront($X, $Y)))
 	Local $hp = DllStructGetData($me, 'HealthPercent')
 	Local $sfCast = False
 
@@ -340,7 +353,6 @@ Func MagmasDefendFunction($X, $Y, $force = False)
 	; v20: original WHEN restored - SF effect (game timer) under 5 s or gone, foes near / in front, SF recharged; the old
 	; "wait for 20 energy while foes are near" loop, bounded to 3 s (v18: it had no time limit). Kept from v18: Deadly
 	; Paradox right before SF and only with 20 energy (and only if DP is not still active, as originally).
-	Local $sfRemaining = GetEffectTimeRemaining($ID_SHADOW_FORM)
 	If $needSf And $sfRemaining < $MAGMAS_SF_RECAST_MS Then
 		If GetEnergy() < $SF_COMBO_MIN_ENERGY And ($force Or $enemiesAreNear) Then
 			Local $waitTimer = TimerInit()

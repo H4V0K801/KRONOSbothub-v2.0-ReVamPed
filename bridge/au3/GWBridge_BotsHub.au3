@@ -13,7 +13,7 @@
 ; Uses BotsHub's Info / Notice / Warn (lib/Utils-Console.au3).
 ; ==============================================================================================
 
-Global Const $GWB_BOTSHUB_BUILD = 'v38.12-bridge'
+Global Const $GWB_BOTSHUB_BUILD = 'v38.13.7-bridge'
 Global $g_GWB_BotsHubExitHooked = False
 Global $g_GWB_WatchState = ''
 

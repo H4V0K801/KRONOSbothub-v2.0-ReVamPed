@@ -25,7 +25,8 @@ Global $CHEST_DARK_ESCAPE			= 6
 Global $CHEST_DEATHS_CHARGE			= 7
 Global $CHEST_HEART_OF_SHADOW		= 8
 Global $CHEST_I_AM_UNSTOPPABLE		= 0
-Global Const $CHEST_KNOCKDOWN_GUARD_INTERVAL = 200
+; Knockdown guard (pre-emptive IAU) runs twice a second (user request; was 200 ms = 5 Hz)
+Global Const $CHEST_KNOCKDOWN_GUARD_INTERVAL = 500
 
 ; Timers and thresholds
 ; v20: Shadow Form timing back to the pre-v18 values (AMG, after testing v18/v19): recast once 19.5 s have passed since
@@ -44,6 +45,8 @@ Global Const $STUCK_REFIRE_INTERVAL = 1500
 ; v17: the '/stuck' resync itself is unchanged (upstream: at most every 1.5 s while taking damage); only its log line is
 ; throttled to one Notice per 30 s with a count (each send is still logged at Debug level)
 Global Const $STUCK_LOG_INTERVAL = 30000
+; Wall-clock cap for one ChestRunToward leg (safety net, the blocked counter normally ends a stuck leg much earlier)
+Global Const $CHEST_RUN_LEG_TIMEOUT = 180000
 
 ; Shared run state (set by the calling farm)
 Global $chest_timer_shadowform = Null
@@ -100,7 +103,7 @@ Func CombatStuckResync()
 
 	If $currentHealth < $g_fLastHealthPct Then
 		If $g_hStuckDamageTimer == 0 Or TimerDiff($g_hStuckDamageTimer) >= $STUCK_REFIRE_INTERVAL Then
-			SendChat('/stuck')
+			SendChat('stuck', '/')
 			$g_hStuckDamageTimer = TimerInit()
 			LogStuckResync()
 		EndIf
@@ -147,7 +150,12 @@ Func ChestRunToward($X, $Y)
 	Local $me = GetMyAgent()
 	Local $lastX = DllStructGetData($me, 'X')
 	Local $lastY = DllStructGetData($me, 'Y')
+	Local $legTimer = TimerInit()
 	While GetDistanceToPoint($me, $X, $Y) > 150 And $blockedCounter < 20
+		If TimerDiff($legTimer) > $CHEST_RUN_LEG_TIMEOUT Then
+			Notice('Waypoint not reached in ' & Round($CHEST_RUN_LEG_TIMEOUT / 1000) & 's - skipping waypoint')
+			Return $FAIL
+		EndIf
 		If $blockedCounter > 12 Then
 			Notice('Blocked too long - skipping waypoint')
 			Return $FAIL
@@ -440,7 +448,7 @@ EndFunc
 ;~ Combined recovery sequence for stubborn blocks
 Func ChestRecoverySequence($goalX, $goalY)
 	Notice('Running recovery sequence')
-	SendChat('/stuck')
+	SendChat('stuck', '/')
 	Sleep(300)
 	Move($goalX, $goalY)
 EndFunc

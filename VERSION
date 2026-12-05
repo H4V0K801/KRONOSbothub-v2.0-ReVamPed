@@ -1,3 +1,11 @@
+v38.13.7-bridge (2026-12-05): window title shows the real build; upgrades with an unknown model sort after the weapon groups - see CHANGELOG.md v38.13.7-bridge.
+v38.13.6-bridge (2026-12-05): bag items whose type is ticked on a tab always join the storage sort, even when storage is full; the end of the sorted list stays in the bags - see CHANGELOG.md v38.13.6-bridge.
+v38.13.5-bridge (2026-12-05): By type / By rarity keep weapon upgrades together by weapon (axe grips then hafts, sword pommels then hilts, ...) - see CHANGELOG.md v38.13.5-bridge.
+v38.13.4-bridge (2026-12-05): storage tabs the account does not own are ignored (an empty tab counts as not owned); Sort now empties each tab, then fills it from any tab, tab I first; materials last - see CHANGELOG.md v38.13.4-bridge.
+v38.13.3-bridge (2026-12-05): Tools > Empty Tab about 2-3x faster (no extra pause per item; same confirmed 0.3 s move gate as Sort now) - see CHANGELOG.md v38.13.3-bridge.
+v38.13.2-bridge (2026-12-05): Sort now re-sorts the whole storage - one ordered list, tab I filled first, then tab II, and so on; items already in place are not moved - see CHANGELOG.md v38.13.2-bridge.
+v38.13.1-bridge (2026-12-05): Storage Sort waits longer for a slow move and re-sends a lost move once (0.3 s between moves), logs only errors with the reason plus a summary, Stop sort button, identical mods grouped and runes vs insignias fixed, By name order removed - see CHANGELOG.md v38.13.1-bridge.
+v38.13-bridge (2026-11-23): Tools tab QoL Tools group (Ectoplasm -> Max Gold Storage, All Gold -> Lockpicks, new Runes/Insignia -> Gold), clearer help texts, window title BotHub ReVamPed, About tab build line - see CHANGELOG.md v38.13-bridge.
 v38.12-bridge (2026-11-23): bridge build (v38.9.1-bridgeA: GWBridge reads + 0.10 s sort) merged with v38.11 (chest, About, AMG), tidier top-right cluster, clean public slate (only Default configs + Masterloot, no pre-saved builds, no logs) - see CHANGELOG.md v38.12-bridge.
 v38.9.1-bridgeA (2026-11-23): bridge test build plus Storage Sort minimum lowered from 0.66 s to 0.10 s per move.
 v38.9-bridgeA (2026-11-23): TEST BUILD of v38.9 with GWBridge (reads only; commands stay classic GWA2). Separate folder from the live bot. See bridge/TESTING.md.

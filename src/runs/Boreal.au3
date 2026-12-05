@@ -146,6 +146,9 @@ Func SetupPlayerBorealChestFarm()
 		Case $ID_DERVISH
 			$boreal_player_profession = $ID_DERVISH
 			LoadSkillTemplate($BOREAL_DERVISH_CHEST_RUNNER_SKILLBAR)
+		Case Else
+			; Primary could not be read (e.g. not loaded yet): no template is loaded, the current bar is kept
+			Warn('Unknown primary profession - keeping the current skillbar')
 	EndSwitch
 	RandomSleep(250)
 	$boreal_has_shroud_of_distress = GetSkillbarSkillID($BOREAL_SHROUD_OF_DISTRESS) == $ID_SHROUD_OF_DISTRESS
@@ -181,7 +184,7 @@ Func BorealChestFarmLoop()
 	If BorealChestRun(2900, -22272) == $FAIL Then Return $FAIL
 	If BorealChestRun(-1000, -19801) == $FAIL Then Return $FAIL
 	If BorealChestRun(-2570, -17208) == $FAIL Then Return $FAIL
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, BorealSpeedRun, BorealUnblock) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, BorealSpeedRun, BorealUnblock)
 
 	; Run to the second spot and count all chests in compass range
 	Info('Running to Spot #2 and counting chests')
@@ -192,7 +195,7 @@ Func BorealChestFarmLoop()
 	; For all remaining chests, run to them, and return to the original spot inbetween
 	For $i = 1 To $totalChestsCount - $openedChests
 		Info('Running to Spot #' & (2+$i))
-		$openedChests += FindAndOpenChests($RANGE_COMPASS, BorealSpeedRun, BorealUnblock) ? 1 : 0
+		$openedChests += FindAndOpenChests($RANGE_COMPASS, BorealSpeedRun, BorealUnblock)
 		If $openedChests == $totalChestsCount Then ExitLoop
 		If BorealChestRun(-4218, -15219) == $FAIL Then Return $FAIL
 	Next
@@ -238,8 +241,6 @@ Func BorealSpeedRun()
 	If IsPlayerDead() Then Return $FAIL
 	Local $me = GetMyAgent()
 	Local $myHealthPercent = DllStructGetData($me, 'HealthPercent')
-	Local $areEnemiesInCastingRange = GetAreBorealEnemiesInCastingRange()
-	Local $amCrippled = GetEffect($ID_CRIPPLED) <> Null
 	;~ If health is very low, attempt to shadow step away from nearest target
 	If $boreal_has_heart_of_shadow And $myHealthPercent < 0.2 And GetEnergy() >= 5 And IsRecharged($BOREAL_HEART_OF_SHADOW) Then
 		Local $target = GetNearestEnemyToAgent($me)
@@ -251,8 +252,9 @@ Func BorealSpeedRun()
 		UseSkillEx($BOREAL_SHROUD_OF_DISTRESS)
 	EndIf
 	;~ If Crippled or Mountain Aloe/Pinesoul near, cast I am unstoppable
-	If $areEnemiesInCastingRange Or $amCrippled Then
-		If IsRecharged($BOREAL_I_AM_UNSTOPPABLE) And GetEnergy() >= 5 Then
+	; Cheap checks first: the foe scan and the effects read only happen when IAU could actually be cast
+	If IsRecharged($BOREAL_I_AM_UNSTOPPABLE) And GetEnergy() >= 5 Then
+		If GetAreBorealEnemiesInCastingRange() Or GetEffect($ID_CRIPPLED) <> Null Then
 			UseSkillEx($BOREAL_I_AM_UNSTOPPABLE)
 		EndIf
 	EndIf

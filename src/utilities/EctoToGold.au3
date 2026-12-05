@@ -562,3 +562,252 @@ Func ConvertGoldToLockpicks($requestedTotal = 0)
 EndFunc
 #EndRegion Gold to lockpicks
 
+
+#Region Runes and insignia to gold
+;~ v38.13: Tools > 'Runes/Insignia -> Gold'. Sells EVERY loose rune and insignia in bags 1-4 to a Rune Trader, strictly one at a time:
+;~ quote -> sell -> confirm the item left its slot -> next. No keep / Store items rule and no price cap (AMG's decision).
+;~ Identification: item type 8 ($ID_TYPE_UPGRADE, shared with weapon mods and inscriptions) AND one of the 78 distinct rune / insignia
+;~ model IDs declared as $ID_*_RUNES_* / $ID_*_INSIGNIAS_* in lib/Utils-Items_Modstructs.au3 (inscriptions 19122/19123 are not in it).
+Global Const $TOOLS_RUNE_INSIGNIA_MODELS[] = [898, 899, 900, 901, 902, 903, 904, 3612, 5549, 5550, 5551, 5552, 5553, 5554, 5555, 5556, 5557, 5558, 5559, 5560, 5561, _
+	6324, 6325, 6326, 6327, 6328, 6329, 15545, 15546, 15547, 15548, 15549, 15550, _
+	19124, 19125, 19126, 19127, 19128, 19129, 19130, 19131, 19132, 19133, 19134, 19135, 19136, 19137, 19138, 19139, 19140, 19141, 19142, 19143, _
+	19144, 19145, 19146, 19147, 19148, 19149, 19150, 19151, 19152, 19153, 19154, 19155, 19156, 19157, 19158, 19159, 19160, 19161, 19162, 19163, _
+	19164, 19165, 19166, 19167, 19168]
+; The Eye of the North outpost Rune Trader (Staci Magicalsen, wiki.guildwars.com/wiki/Rune_trader) stands among the outpost's traders;
+; the search starts at the centre of the merchant / material / rare material trader coordinates already used by NPCCoordinatesInTown.
+Global Const $TOOLS_EOTN_TRADERS_X = -2217
+Global Const $TOOLS_EOTN_TRADERS_Y = 1025
+; How far the nearest NPC may be to be tried as a Rune Trader without travelling
+Global Const $TOOLS_RUNE_TRADER_NEAR_RANGE = $RANGE_LONGBOW
+; How many NPCs are tried in Eye of the North before giving up
+Global Const $TOOLS_RUNE_TRADER_MAX_CANDIDATES = 15
+; Probe quote timeout (ms): a non-trader never answers, a Rune Trader answers well within it
+Global $tools_rune_probe_ms = 1500
+; Rune Trader found this session (agent ID and map), reused while on that map
+Global $tools_rune_trader_id = 0
+Global $tools_rune_trader_map = 0
+
+
+;~ True for a loose rune or insignia (type 8 + one of the 78 rune / insignia model IDs)
+Func ToolsIsRuneOrInsignia($item)
+	If Not IsDllStruct($item) Then Return False
+	If DllStructGetData($item, 'ID') == 0 Then Return False
+	If DllStructGetData($item, 'type') <> $ID_TYPE_UPGRADE Then Return False
+	Return ToolsIsRuneOrInsigniaModel(DllStructGetData($item, 'ModelID'))
+EndFunc
+
+
+Func ToolsIsRuneOrInsigniaModel($modelID)
+	For $model In $TOOLS_RUNE_INSIGNIA_MODELS
+		If $model == $modelID Then Return True
+	Next
+	Return False
+EndFunc
+
+
+;~ First rune / insignia in bags 1-4 (bag order, slot order). Sets $bag / $slot; returns the item struct or 0.
+Func ToolsFindNextRuneOrInsignia(ByRef $bag, ByRef $slot)
+	$bag = 0
+	$slot = 0
+	For $bagIndex = 1 To _Min(4, $bags_count)
+		Local $bagStruct = GetBag($bagIndex)
+		Local $bagItems = GetBagItemsOf($bagIndex, $bagStruct)
+		For $i = 0 To UBound($bagItems) - 1
+			If ToolsIsRuneOrInsignia($bagItems[$i]) Then
+				$bag = $bagIndex
+				$slot = $i + 1
+				Return $bagItems[$i]
+			EndIf
+		Next
+	Next
+	Return 0
+EndFunc
+
+
+;~ Number of runes / insignias in bags 1-4
+Func ToolsCountRunesAndInsignias()
+	Local $count = 0
+	For $bagIndex = 1 To _Min(4, $bags_count)
+		Local $bagStruct = GetBag($bagIndex)
+		Local $bagItems = GetBagItemsOf($bagIndex, $bagStruct)
+		For $i = 0 To UBound($bagItems) - 1
+			If ToolsIsRuneOrInsignia($bagItems[$i]) Then $count += 1
+		Next
+	Next
+	Return $count
+EndFunc
+
+
+;~ Waits until the sold item left its slot (or carried gold rose). True when confirmed.
+Func ToolsWaitForItemSold($bag, $slot, $itemID, $goldBefore, $timeout = 3000)
+	Local $timer = TimerInit()
+	Local $limit = $timeout + 2 * GetPing()
+	While TimerDiff($timer) < $limit
+		Sleep(100)
+		If DllStructGetData(GetItemBySlot($bag, $slot), 'ID') <> $itemID Then Return True
+		If GetGoldCharacter() > $goldBefore Then Return True
+	WEnd
+	Return False
+EndFunc
+
+
+;~ Talks to one NPC and asks it for a sell quote on $probeItem. Only a Rune Trader quotes a rune, so a quote > 0 proves it.
+;~ Nothing is sold here.
+Func ToolsProbeRuneTrader($npc, $probeItem)
+	If Not IsDllStruct($npc) Or DllStructGetData($npc, 'ID') == 0 Then Return False
+	$tools_last_npc_id = DllStructGetData($npc, 'ID')
+	$tools_last_npc_model = DllStructGetData($npc, 'ModelID')
+	Info('[Runes] Talking to NPC ' & $tools_last_npc_id & ' (model ' & $tools_last_npc_model & ') - is it a Rune Trader?')
+	GoToNPC($npc)
+	PingSleep(750)
+	Local $quote = TraderRequestSell($probeItem, $tools_rune_probe_ms)
+	If $quote <= 0 Then Return False
+	$tools_rune_trader_id = $tools_last_npc_id
+	$tools_rune_trader_map = GetMapID()
+	Info('[Runes] Rune Trader found: NPC ' & $tools_rune_trader_id & ' (quote ' & $quote & ' gold)')
+	Return True
+EndFunc
+
+
+;~ NPCs within $range of (X, Y), nearest first, at most $max of them
+Func ToolsNPCsNearCoords($X, $Y, $range, $max)
+	Local $agents = GetAgentArray($ID_AGENT_TYPE_NPC)
+	Local $ownID = GetMyID()
+	Local $found[UBound($agents) + 1][2]
+	Local $count = 0
+	For $agent In $agents
+		If DllStructGetData($agent, 'ID') == $ownID Then ContinueLoop
+		If Not NPCAgentFilter($agent) Then ContinueLoop
+		Local $distance = ComputeDistance($X, $Y, DllStructGetData($agent, 'X'), DllStructGetData($agent, 'Y'))
+		If $distance > $range Then ContinueLoop
+		$found[$count][0] = $distance
+		$found[$count][1] = $agent
+		$count += 1
+	Next
+	; selection sort by distance (a few dozen NPCs at most)
+	For $i = 0 To $count - 2
+		Local $best = $i
+		For $j = $i + 1 To $count - 1
+			If $found[$j][0] < $found[$best][0] Then $best = $j
+		Next
+		If $best <> $i Then
+			Local $tmpDistance = $found[$i][0], $tmpAgent = $found[$i][1]
+			$found[$i][0] = $found[$best][0]
+			$found[$i][1] = $found[$best][1]
+			$found[$best][0] = $tmpDistance
+			$found[$best][1] = $tmpAgent
+		EndIf
+	Next
+	Local $resultCount = _Min($count, $max)
+	Local $result[$resultCount]
+	For $i = 0 To $resultCount - 1
+		$result[$i] = $found[$i][1]
+	Next
+	Return $result
+EndFunc
+
+
+;~ Opens a Rune Trader: the one found earlier on this map, else the nearest NPC (if within range and it quotes a rune),
+;~ else travels to Eye of the North and tries its traders' NPCs nearest-first. True when a Rune Trader answered a quote.
+Func ToolsOpenRuneTrader($probeItem)
+	If $tools_rune_trader_id <> 0 And $tools_rune_trader_map == GetMapID() Then
+		Local $known = GetAgentByID($tools_rune_trader_id)
+		If ToolsProbeRuneTrader($known, $probeItem) Then Return True
+	EndIf
+	Local $nearest = GetNearestNPCToAgent(GetMyAgent(), $TOOLS_RUNE_TRADER_NEAR_RANGE)
+	If IsDllStruct($nearest) And DllStructGetData($nearest, 'ID') <> 0 Then
+		If ToolsProbeRuneTrader($nearest, $probeItem) Then Return True
+	EndIf
+	If GetMapID() <> $ID_EYE_OF_THE_NORTH Then
+		Info('[Runes] No Rune Trader next to you - travelling to Eye of the North (Rune Trader Staci Magicalsen)')
+		If TravelToOutpost($ID_EYE_OF_THE_NORTH, $district_name) <> $SUCCESS Then
+			Error('[Runes] Could not travel to Eye of the North - stand next to a Rune Trader and try again')
+			Return False
+		EndIf
+		PingSleep(1000)
+	EndIf
+	Local $candidates = ToolsNPCsNearCoords($TOOLS_EOTN_TRADERS_X, $TOOLS_EOTN_TRADERS_Y, $RANGE_COMPASS, $TOOLS_RUNE_TRADER_MAX_CANDIDATES)
+	For $candidate In $candidates
+		If ToolsProbeRuneTrader($candidate, $probeItem) Then Return True
+	Next
+	Error('[Runes] No Rune Trader answered in Eye of the North (' & UBound($candidates) & ' NPCs tried) - stand next to a Rune Trader and try again')
+	Return False
+EndFunc
+
+
+;~ Runes/Insignia -> Gold: sells every rune and insignia in bags 1-4, ONE at a time, strictly sequential.
+;~ quote -> (deposit first if carried gold would pass 100k) -> sell -> confirm the item left its slot -> next.
+;~ Stops when none are left, storage gold is full (1,000,000), or after 3 consecutive failures.
+Func ConvertRunesToGold()
+	Info('[Runes] Starting runes/insignia to gold (one item at a time)')
+	If Not IsValidLabelAddress('CommandRequestQuoteSell') Or Not IsValidLabelAddress('CommandTraderSell') Then
+		Error('[Runes] Trader commands are not initialised (memory scan failed) - aborting')
+		Return $FAIL
+	EndIf
+	Local $bag = 0, $slot = 0
+	Local $item = ToolsFindNextRuneOrInsignia($bag, $slot)
+	If Not IsDllStruct($item) Then
+		Info('[Runes] No rune or insignia in bags 1-4')
+		Return $SUCCESS
+	EndIf
+	Info('[Runes] ' & ToolsCountRunesAndInsignias() & ' runes/insignias to sell')
+	If Not ToolsOpenRuneTrader($item) Then Return $FAIL
+	Local $sold = 0, $deposits = 0, $failures = 0, $goldEarned = 0
+	For $iteration = 1 To 2000
+		$item = ToolsFindNextRuneOrInsignia($bag, $slot)
+		If Not IsDllStruct($item) Then
+			Info('[Runes] No more runes or insignias in bags 1-4')
+			ExitLoop
+		EndIf
+		Local $itemID = DllStructGetData($item, 'ID')
+		Local $modelID = DllStructGetData($item, 'ModelID')
+		Local $goldBefore = GetGoldCharacter()
+
+		; 1 - ONE quote for ONE item
+		Local $quote = TraderRequestSell($item)
+		If $quote <= 0 Then
+			$failures += 1
+			Warn('[Runes] No sell quote for model ' & $modelID & ' (bag ' & $bag & ' slot ' & $slot & ', attempt ' & $failures & '/3)')
+			If $failures >= 3 Then ExitLoop
+			ToolsProbeRuneTrader(GetAgentByID($tools_rune_trader_id), $item)
+			ContinueLoop
+		EndIf
+
+		; 2 - respect the 100k carried gold cap: deposit first, then re-quote
+		If $goldBefore + $quote > $TOOLS_CHARACTER_GOLD_MAX Then
+			If Not ToolsDepositGold() Then
+				Warn('[Runes] Character gold near 100k and storage is full (1,000,000) - stopping')
+				ExitLoop
+			EndIf
+			$deposits += 1
+			ContinueLoop
+		EndIf
+
+		; 3 - ONE sell
+		Debug('[Runes] Quote ' & $quote & ' gold, selling model ' & $modelID & ' (bag ' & $bag & ' slot ' & $slot & ')')
+		If Not TraderSell() Then
+			$failures += 1
+			Warn('[Runes] Sell command refused (attempt ' & $failures & '/3)')
+			If $failures >= 3 Then ExitLoop
+			ContinueLoop
+		EndIf
+
+		; 4 - confirm before the next one
+		If Not ToolsWaitForItemSold($bag, $slot, $itemID, $goldBefore) Then
+			$failures += 1
+			Warn('[Runes] Sale not confirmed (attempt ' & $failures & '/3)')
+			If $failures >= 3 Then ExitLoop
+			ToolsProbeRuneTrader(GetAgentByID($tools_rune_trader_id), $item)
+			ContinueLoop
+		EndIf
+		$failures = 0
+		$sold += 1
+		$goldEarned += GetGoldCharacter() - $goldBefore
+		Info('[Runes] Sold #' & $sold & ' (model ' & $modelID & ') for ' & $quote & ' gold')
+		PingSleep(300)
+	Next
+	If $failures >= 3 Then Error('[Runes] Stopped after 3 failures in a row - stand next to a Rune Trader and try again')
+	Info('[Runes] Done. Sold ' & $sold & ' runes/insignias (~' & $goldEarned & ' gold), deposited ' & $deposits & ' times.')
+	Return $SUCCESS
+EndFunc
+#EndRegion Runes and insignia to gold

@@ -40,7 +40,7 @@ EndFunc
 Func GetPseudoDistance($agent1, $agent2)
 	Return (DllStructGetData($agent1, 'X') - DllStructGetData($agent2, 'X')) ^ 2 + (DllStructGetData($agent1, 'Y') - DllStructGetData($agent2, 'Y')) ^ 2
 EndFunc
-#Region Agents distances
+#EndRegion Agents distances
 
 
 #Region Party
@@ -358,11 +358,12 @@ Func CountNPCsInRangeOfCoords($coordX = Null, $coordY = Null, $npcAllegiance = N
 	EndIf
 	For $agent In $agents
 		If $npcAllegiance <> Null And DllStructGetData($agent, 'Allegiance') <> $npcAllegiance Then ContinueLoop
+		; Range test right after allegiance: it rejects most agents and is cheaper than the function calls below
+		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		If IsNearlyEqual(DllStructGetData($agent, 'HealthPercent'), 0) Then ContinueLoop
 		If GetIsDead($agent) Then ContinueLoop
 		If $MAP_SPIRIT_TYPES[DllStructGetData($agent, 'TypeMap')] <> Null Then ContinueLoop
 		If $condition <> Null And $condition($agent) == False Then ContinueLoop
-		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		$count += 1
 	Next
 	Return $count
@@ -390,6 +391,8 @@ Func MoveToMiddleOfPartyWithTimeout($timeOut)
 	Move($position[0], $position[1])
 	While GetDistanceToPoint($me, $position[0], $position[1]) > $RANGE_ADJACENT And TimerDiff($timer) < $timeOut
 		$position = FindMiddleOfParty()
+		; The middle was recomputed but never used: follow it if the party moved
+		Move($position[0], $position[1])
 		RandomSleep(500)
 		$me = GetMyAgent()
 		If IsPlayerDead() Then ExitLoop
@@ -411,6 +414,12 @@ Func FindMiddleOfParty()
 			$partySize += 1
 		EndIf
 	Next
+	; Nobody else in range (solo, all dead or far away): division by zero - stay where we are instead
+	If $partySize == 0 Then
+		$position[0] = DllStructGetData($me, 'X')
+		$position[1] = DllStructGetData($me, 'Y')
+		Return $position
+	EndIf
 	$position[0] = $position[0] / $partySize
 	$position[1] = $position[1] / $partySize
 	Return $position
@@ -483,11 +492,12 @@ Func GetNPCsInRangeOfCoords($coordX = Null, $coordY = Null, $npcAllegiance = Nul
 	EndIf
 	For $agent In $agents
 		If $npcAllegiance <> Null And DllStructGetData($agent, 'Allegiance') <> $npcAllegiance Then ContinueLoop
+		; Range test right after allegiance: it rejects most agents and is cheaper than the function calls below
+		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		If IsNearlyEqual(DllStructGetData($agent, 'HealthPercent'), 0) Then ContinueLoop
 		If GetIsDead($agent) Then ContinueLoop
 		If $MAP_SPIRIT_TYPES[DllStructGetData($agent, 'TypeMap')] <> Null Then ContinueLoop
 		If $condition <> Null And $condition($agent) == False Then ContinueLoop
-		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		$allAgents[$npcCount] = $agent
 		$npcCount += 1
 	Next
@@ -512,11 +522,12 @@ Func GetNearestNPCInRangeOfCoords($coordX = Null, $coordY = Null, $npcAllegiance
 	EndIf
 	For $agent In $agents
 		If $npcAllegiance <> Null And DllStructGetData($agent, 'Allegiance') <> $npcAllegiance Then ContinueLoop
+		; Range test right after allegiance: it rejects most agents and is cheaper than the function calls below
+		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		If IsNearlyEqual(DllStructGetData($agent, 'HealthPercent'), 0) Then ContinueLoop
 		If GetIsDead($agent) Then ContinueLoop
 		If $MAP_SPIRIT_TYPES[DllStructGetData($agent, 'TypeMap')] <> Null Then ContinueLoop
 		If $condition <> Null And $condition($agent) == False Then ContinueLoop
-		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		Local $curDistance = GetDistance($me, $agent)
 		If $curDistance < $smallestDistance Then
 			$nearestAgent = $agent
@@ -540,11 +551,12 @@ Func GetFurthestNPCInRangeOfCoords($npcAllegiance = Null, $coordX = Null, $coord
 	EndIf
 	For $agent In $agents
 		If $npcAllegiance <> Null And DllStructGetData($agent, 'Allegiance') <> $npcAllegiance Then ContinueLoop
+		; Range test right after allegiance: it rejects most agents and is cheaper than the function calls below
+		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		If IsNearlyEqual(DllStructGetData($agent, 'HealthPercent'), 0) Then ContinueLoop
 		If GetIsDead($agent) Then ContinueLoop
 		If $MAP_SPIRIT_TYPES[DllStructGetData($agent, 'TypeMap')] <> Null Then ContinueLoop
 		If $condition <> Null And $condition($agent) == False Then ContinueLoop
-		If $range < GetDistanceToPoint($agent, $coordX, $coordY) Then ContinueLoop
 		Local $curDistance = GetDistance($me, $agent)
 		If $curDistance > $furthestDistance Then
 			$furthestAgent = $agent
@@ -662,8 +674,9 @@ Func GetNearestAgentToAgent($targetAgent, $agentType = $ID_AGENT_TYPE_NPC, $rang
 		EndIf
 	Next
 
-	SetExtended(Sqrt($nearestDistance))
-	Return $nearestAgent
+	; GetDistance/GetDistanceToPoint already return a real distance (the extra Sqrt was wrong), and @extended only
+	; survives the function return when it is set in the Return statement itself
+	Return SetExtended(Round($nearestDistance), $nearestAgent)
 EndFunc
 
 
@@ -686,8 +699,9 @@ Func GetFurthestAgentToAgent($targetAgent, $agentType = $ID_AGENT_TYPE_NPC, $ran
 		EndIf
 	Next
 
-	SetExtended(Sqrt($furthestDistance))
-	Return $furthestAgent
+	; GetDistance already returns a real distance (the extra Sqrt was wrong, Sqrt(-1) when nothing found), and @extended
+	; only survives the function return when it is set in the Return statement itself
+	Return SetExtended(Round($furthestDistance), $furthestAgent)
 EndFunc
 
 
@@ -721,7 +735,8 @@ EndFunc
 
 ;~ Returns the nearest agent to a set of coordinates.
 Func GetNearestAgentToCoords($X, $Y, $agentType = 0, $agentFilter = Null)
-	Local $nearestAgent, $nearestDistance = 100000000
+	; Null (not '') when nothing is found, like the other GetNearest* functions
+	Local $nearestAgent = Null, $nearestDistance = 100000000
 	Local $distance
 	Local $agents = GetAgentArray($agentType)
 	Local $ownID = GetMyID()
@@ -736,8 +751,9 @@ Func GetNearestAgentToCoords($X, $Y, $agentType = 0, $agentFilter = Null)
 		EndIf
 	Next
 
-	SetExtended(Sqrt($nearestDistance))
-	Return $nearestAgent
+	; GetDistance/GetDistanceToPoint already return a real distance (the extra Sqrt was wrong), and @extended only
+	; survives the function return when it is set in the Return statement itself
+	Return SetExtended(Round($nearestDistance), $nearestAgent)
 EndFunc
 
 
@@ -750,7 +766,7 @@ Func GetAgentByModelID($modelID)
 	Next
 	Return Null
 EndFunc
-#Region Agents
+#EndRegion Agents
 
 
 #Region AgentInfo

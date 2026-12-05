@@ -25,7 +25,7 @@ says so.
 3. Check that `BotHub2.0\bridge\bin\` contains `GWBridge.dll` and `gwca.dll`. Both must stay together in that folder.
    Some antivirus tools quarantine DLLs that get loaded into other programs. If either file goes missing, the bot
    just runs classic and logs why.
-4. Start `BotHub2.0\BotsHub.au3` with 32-bit AutoIt, as usual. The window title says **GW Bot Hub [v38.12-bridge]**.
+4. Start `BotHub2.0\BotsHub.au3` with 32-bit AutoIt, as usual. The window title says **BotHub ReVamPed [v38.13-bridge]**.
 
 ## What to look for in the log
 
