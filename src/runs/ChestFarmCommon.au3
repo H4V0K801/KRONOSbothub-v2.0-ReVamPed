@@ -63,8 +63,6 @@ Global $g_iStuckSentSinceLog = 0
 ;~ Low Health Monitor
 Func LowHealthMonitor()
 	If $chest_skill_busy Then Return
-	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
-	If GameCommandsBusy() Then Return
 	If Not IsLowHealth() Then Return
 	If Not IsPlayerAlive() Then Return
 
@@ -99,8 +97,6 @@ EndFunc
 
 Local $stuckCounter = 0
 Func CombatStuckResync()
-	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
-	If GameCommandsBusy() Then Return
 	If Not IsPlayerAlive() Then Return
 
 	Local $currentHealth = GetHealth()
@@ -399,8 +395,6 @@ EndFunc
 ;~ v18: Adlib - pre-emptive "I Am Unstoppable!" when a foe in range starts Giant Stomp (2 s before it lands),
 ;~ Agnar's Rage, or (v20) Wild Blow / Bull's Strike, (v21) Irresistible Blow
 Func ChestKnockdownGuard()
-	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
-	If GameCommandsBusy() Then Return
 	If $CHEST_I_AM_UNSTOPPABLE < 1 Then Return
 	TryPreemptiveIAU($CHEST_I_AM_UNSTOPPABLE)
 EndFunc

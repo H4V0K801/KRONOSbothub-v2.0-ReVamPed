@@ -19,6 +19,13 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.14.2-bridge: background timers cut in again (AMG)
+
+- v38.14 dropped a timer's (Adlib's) game command when it fired while the main thread was writing one, and the timers skipped their tick at that moment. AMG saw the Tasca chest run lose its fluidity (success rate down from about 40-50% to 17-25%). Timers are meant to cut in, for example to recast or escape, and then let the main action carry on.
+- Now a timer's command is never dropped or skipped: it takes the next queue slot and the game runs it right after the main thread's command. The per-call command structs from v38.14 stay, so a timer still can't change the fields of a command being written. Overlaps are only counted in the session summary.
+- Removed the tick skips added in v38.14 to LowHealthMonitor, CombatStuckResync, ChestKnockdownGuard, Mantids, Heroic Refrain and OmniFarmer.
+- Not run: no Au3Check, needs an in-game test.
+
 ## v38.14.1-bridge: owned storage tab that is empty no longer shows as locked (AMG)
 
 - Storage Setup, Sort now and the store/salvage moves share one rule for which tabs the account owns. Regular tabs I-XIII are bought in order, so a tab counts as owned when it or any later tab holds an item: an empty tab III between tabs with items is owned (it showed as "N/A (locked)" in v38.13.4-v38.14). Empty tabs after the last tab with items are still skipped (they can be tabs the account never bought), and so are tabs that refused a move this session. The Anniversary tab counts when it holds an item.

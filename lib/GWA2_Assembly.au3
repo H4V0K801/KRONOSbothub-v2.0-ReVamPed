@@ -1305,50 +1305,46 @@ EndFunc
 
 
 #Region Other Functions
-; v38.14 command queue guard. AutoIt runs Adlibs between any two statements of the main script, and several Adlibs send
-; game commands (knockdown guard, low-health escapes, /stuck resync, Heroic Refrain, healing units, stuck watchdog).
-; Two rules keep their commands from colliding with the main thread's:
-;   1. A queue slot is reserved (address taken + counter moved) under $gwa2_queue_busy before anything is written to it.
-;      A command from an Adlib that fires inside that two-statement window is dropped and counted (it never reuses the
-;      slot); the Adlib simply tries again on its next tick. Adlibs also check GameCommandsBusy() first and skip the tick.
+; v38.14 command queue guard, v38.14.2 rework. AutoIt runs Adlibs between any two statements of the main script, and
+; several Adlibs send game commands (knockdown guard, low-health escapes, /stuck resync, Heroic Refrain, healing units).
+;   1. A queue slot is taken (address read + counter moved, back to back) before anything is written to it. An Adlib that
+;      fires while the main thread is still writing its slot simply takes the next slot and sends its command at once:
+;      the game runs the main thread's command first, then the Adlib's. v38.14 dropped the Adlib's command instead (and
+;      Adlibs skipped their tick), which held back casts that are meant to cut in (AMG: Tasca success rate dropped).
+;      Such overlaps are only counted for the session summary.
 ;   2. The commands Adlibs use (SendPacket, PerformAction, Move, UseSkill, UseHeroSkill, ChangeTarget) fill a fresh
 ;      struct per call instead of one shared global struct, so an Adlib can no longer overwrite half-filled fields of a
 ;      main-thread command.
-Global $gwa2_queue_busy = False
+Global $gwa2_queue_depth = 0
 Global $gwa2_queue_collisions = 0
 
 
-;~ True while the main thread is reserving a queue slot. Adlibs that send commands skip their tick when it is set.
+;~ True while a queue slot is taken but not written yet (only the stuck watchdog checks it, before mapping back)
 Func GameCommandsBusy()
-	Return $gwa2_queue_busy
+	Return $gwa2_queue_depth > 0
 EndFunc
 
 
-;~ Commands dropped because an Adlib fired inside a slot reservation (logged in the session summary)
+;~ How often an Adlib sent a command while the main thread was writing one (logged in the session summary)
 Func GameQueueCollisions()
 	Return $gwa2_queue_collisions
 EndFunc
 
 
-;~ Internal use only. Reserves the next command queue slot and returns its address, or 0 when called from an Adlib that
-;~ interrupted another reservation (the slot is then left to its owner and the command is not sent).
-;~ The guard stays set until the caller has written the slot and called QueueReleaseSlot(): while a reserved slot is still
-;~ empty the game waits on it, so an Adlib command queued behind it could not run until the Adlib returned.
+;~ Internal use only. Takes the next command queue slot and returns its address. Never refuses: an Adlib that interrupted
+;~ the main thread mid-write gets the following slot, and the game runs both commands in order.
 Func QueueReserveSlot()
-	If $gwa2_queue_busy Then
-		$gwa2_queue_collisions += 1
-		Return 0
-	EndIf
-	$gwa2_queue_busy = True
 	Local $address = 256 * $queue_counter + $queue_base_address
 	$queue_counter = Mod($queue_counter + 1, $queue_size)
+	If $gwa2_queue_depth > 0 Then $gwa2_queue_collisions += 1
+	$gwa2_queue_depth += 1
 	Return $address
 EndFunc
 
 
 ;~ Internal use only. Ends the reservation started by QueueReserveSlot, once the slot is fully written.
 Func QueueReleaseSlot()
-	$gwa2_queue_busy = False
+	If $gwa2_queue_depth > 0 Then $gwa2_queue_depth -= 1
 EndFunc
 
 

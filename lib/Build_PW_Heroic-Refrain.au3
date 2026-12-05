@@ -164,8 +164,6 @@ EndFunc
 Func TickHeroicRefrain()
 	Local Static $phase = $HR_PHASE_NOT_INITIALIZED
 	Local Static $lastMapId = 0
-	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
-	If GameCommandsBusy() Then Return
 
 	; Not in explorable or dead: reset to uninitialized
 	If GetMapType() <> $ID_EXPLORABLE Or Not IsPlayerAlive() Then

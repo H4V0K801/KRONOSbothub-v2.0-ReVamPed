@@ -169,7 +169,7 @@ Func SessionSummary()
 	If IsDeclared('stuck_wd_recoveries') And Eval('stuck_wd_recoveries') > 0 Then $text &= ', stuck recoveries ' & Eval('stuck_wd_recoveries')
 	$text &= ', log: ' & $log_counts[$LVL_WARNING] & ' warnings, ' & $log_counts[$LVL_ERROR] & ' errors'
 	; v38.14: how often an Adlib command was held back by the command queue guard (GWA2_Assembly.au3)
-	If IsDeclared('gwa2_queue_collisions') And Eval('gwa2_queue_collisions') > 0 Then $text &= ', ' & Eval('gwa2_queue_collisions') & ' timer command(s) held back by the queue guard'
+	If IsDeclared('gwa2_queue_collisions') And Eval('gwa2_queue_collisions') > 0 Then $text &= ', ' & Eval('gwa2_queue_collisions') & ' timer command(s) cut in while another command was being written'
 	Return $text
 EndFunc
 
