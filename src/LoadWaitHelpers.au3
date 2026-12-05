@@ -181,7 +181,3 @@ Func EnsureGameConnected()
 	Return True
 EndFunc
 
-
-Func SafeRandomSleep($min, $max)
-	Sleep(Random($min, $max, 1))
-EndFunc

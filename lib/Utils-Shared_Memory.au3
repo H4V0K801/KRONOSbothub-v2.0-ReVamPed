@@ -65,10 +65,20 @@ OnAutoItExitRegister('OnExitClosedSharedMemoryBlocks')
 ;~ Called by slaves to open other slaves shared memory - return first empty index found
 Func OpenPeersSharedMemoryBlocks()
 	Local $freeIndex = -1
-	For $i = 0 To $maxPeers
+	; Indexes 0 .. $maxPeers - 1 ($maxPeers blocks; the loop used to probe one extra block)
+	For $i = 0 To $maxPeers - 1
+		; Already mapped by this process (opened earlier, or our own block): it is taken, and re-opening it would leak
+		; the previous handle/view because the maps below would be overwritten without closing them
+		If $sharedMemoryHandlesMap[$SLAVE_BROADCAST & $i] <> Null Then ContinueLoop
 		If Not OpenSharedMemory($SLAVE_BROADCAST & $i, $SLAVE_BROADCAST_SECTION, $FILE_MAP_READ) And $freeIndex < 0 Then $freeIndex = $i
 	Next
 	Return $freeIndex
+EndFunc
+
+
+;~ Own peer index (-1 while this instance does not publish a peer block)
+Func GetPeerIndex()
+	Return $peerIndex
 EndFunc
 
 
@@ -266,52 +276,68 @@ EndFunc
 ;~ ----------------------------------------------------------------------------------------
 Func WriteHeroesEffectsToSharedMemory(ByRef $effectsMap)
 	Local $pointer = GetSharedMemoryPointer($SLAVE_BROADCAST & $peerIndex, 'data')
-	Local $offset = 0
-	; reserve payload size
-	$offset += 4
+	If $pointer == 0 Then Return
+	; Payload size 0 first: a reader that comes in while we write sees an empty payload instead of a half-written one
+	BinaryWriterWriteUInt($pointer, 0, 0)
+	Local $offset = 4
+	; Agent count is back-patched at the end: agents with Null effects are skipped, so UBound($keys) was too high
+	Local $countOffset = $offset
+	$offset = BinaryWriterWriteUInt($pointer, $offset, 0)
+	Local $agentCount = 0
 
 	Local $keys = MapKeys($effectsMap)
-	$offset = BinaryWriterWriteUInt($pointer, $offset, UBound($keys))
-	Debug('Agent count ' & UBound($keys))
-
 	For $agentID In $keys
 		Local $effects = $effectsMap[$agentID]
 		If $effects == Null Then ContinueLoop
-		Debug('Effect count ' & UBound($effects))
 
 		$offset = BinaryWriterWriteUInt($pointer, $offset, $agentID)
+		If @error Then Return
 		$offset = BinaryWriterWriteUInt($pointer, $offset, UBound($effects))
-
+		If @error Then Return
 		For $effect In $effects
 			$offset = BinaryWriterWriteStruct($pointer, $offset, $effect)
+			; Block full: leave payload size at 0 (readers ignore it) rather than publish an inconsistent payload
+			If @error Then Return
 		Next
+		$agentCount += 1
 	Next
 
-	; $offset now corresponds to the total size of what we have written
+	BinaryWriterWriteUInt($pointer, $countOffset, $agentCount)
+	; $offset now corresponds to the total size of what we have written - written last so the payload becomes visible complete
 	BinaryWriterWriteUInt($pointer, 0, $offset)
-	Debug('Payload size ' & $offset)
+	Debug('Shared effects: ' & $agentCount & ' agents, payload ' & $offset & ' bytes')
 EndFunc
 
 Func ReadHeroesEffectsFromSharedMemory($memoryName)
 	Local $effectsMap[]
 
 	Local $pointer = GetSharedMemoryPointer($memoryName, 'data')
+	; Blocks without a 'data' field (master/slave blocks) or closed blocks: nothing to read
+	If $pointer == 0 Then Return $effectsMap
 	Local $offset = 0
 	Local $payloadSize = BinaryReaderReadUInt($pointer, $offset)
-	Debug('Payload size ' & $payloadSize)
 	$offset += 4
 	If $payloadSize = 0 Then Return $effectsMap
+	; Never trust sizes read from another process: they must fit in the block
+	If $payloadSize > $SLAVE_BROADCAST_DATA_SIZE Then
+		Warn('Shared memory payload too large (' & $payloadSize & ') in ' & $memoryName)
+		Return $effectsMap
+	EndIf
+	Local $effectSize = DllStructGetSize(DllStructCreate($EFFECT_STRUCT_TEMPLATE))
 
 	Local $agentCount = BinaryReaderReadUInt($pointer, $offset)
-	Debug('Agent count ' & $agentCount)
 	$offset += 4
 
 	For $i = 1 To $agentCount
+		If $offset + 8 > $payloadSize Then ExitLoop
 		Local $agentID = BinaryReaderReadUInt($pointer, $offset)
 		$offset += 4
 		Local $effectCount = BinaryReaderReadUInt($pointer, $offset)
-		Debug('Effect count ' & $effectCount)
 		$offset += 4
+		If $effectCount * $effectSize + $offset > $payloadSize Then
+			Warn('Shared memory effect count out of range in ' & $memoryName)
+			ExitLoop
+		EndIf
 
 		Local $effects[$effectCount]
 		For $j = 0 To $effectCount - 1

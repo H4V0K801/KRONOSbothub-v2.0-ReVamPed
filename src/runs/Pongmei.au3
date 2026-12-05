@@ -134,6 +134,10 @@ Func PongmeiChestFarmLoop()
 	ChestResetRunState()  ; from shared
 
 	Local $openedChests = 0
+	; 'run.skip_am_fah' (config only) was read by ShouldSkipAmFah() but nothing called it. Now: when set, the route is
+	; unchanged but the chest detours at the two Am Fah spots (#3 bridge, #4) are skipped - those detours are what pull
+	; the Am Fah groups. The route itself is not changed because no alternative path has been tested.
+	Local $skipAmFah = ShouldSkipAmFah()
 
 	Info('Running to Spot #1/13')
 	ChestRunToward(22399, 1144)
@@ -141,50 +145,50 @@ Func PongmeiChestFarmLoop()
 	ChestRunToward(17760, 266)
 	ChestRunToward(15405, -2025)
 	ChestRunToward(13314, -1374)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #2/13')
 	ChestRunToward(12947, 2289)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #3/13')
 	ChestRunToward(11499, 4242)
 	; Am Fah Bridge
 	ChestRunToward(11839, 5966)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	If Not $skipAmFah Then $openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #4/13')
 	; Am Fah shits
 	ChestRunToward(11703, 8854)
 	ChestRunToward(8529, 10036)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	If Not $skipAmFah Then $openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #5/13')
 	ChestRunToward(5485, 11048)
 	ChestRunToward(1597, 7802)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #6/13')
 	ChestRunToward(0, 5850)
 	ChestRunToward(-2223, 5916)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #7/13')
 	ChestRunToward(-7113, 4543)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #8/13')
 	ChestRunToward(-9318, 1204)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #9/13')
 	; Echovald side
 	ChestRunToward(-12821, 2172)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #10/13')
 	ChestRunToward(-16938, 5153)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #11/13')
 	ChestRunToward(-17706, -1383)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #12/13')
 	ChestRunToward(-16347, -5139)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Running to Spot #13/13')
 	ChestRunToward(-13876, -5626)
-	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests) ? 1 : 0
+	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
 	Info('Opened ' & $openedChests & ' chests.')
 	Return IsPlayerAlive() ? $SUCCESS : $FAIL
 EndFunc

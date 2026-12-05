@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.12-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.14.2-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1
@@ -156,6 +156,7 @@ Global $inventory_management_cache[]
 Global $run_options_cache[]
 $run_options_cache['run.district'] = 'Random EU'
 $run_options_cache['run.loop_mode'] = True
+; v38.14: normal mode by default, matching conf/farm/Default Farm Configuration.json (hard_mode false)
 $run_options_cache['run.hard_mode'] = False
 $run_options_cache['run.consume_consumables'] = True
 $run_options_cache['run.use_consets'] = False
@@ -164,7 +165,8 @@ $run_options_cache['run.sort_items'] = False
 $run_options_cache['run.salvage_into_materials'] = False
 $run_options_cache['run.farm_materials_mid_run'] = False
 $run_options_cache['run.bags_count'] = 5
-$run_options_cache['run.weapon_slot'] = '1'
+; v38.14: 0 = keep the current weapon slot, same as the default config and the Setup combo (was '1')
+$run_options_cache['run.weapon_slot'] = 0
 $run_options_cache['run.donate_faction_points'] = True
 $run_options_cache['run.buy_faction_scrolls'] = False
 $run_options_cache['run.buy_faction_resources'] = False
@@ -265,11 +267,11 @@ Func BotsHubMain()
 	If $run_mode == 'GUI' Then
 		$gui_enabled = True
 		CreateBotsHubGUI()
-		RenameGUI('GW Bot Hub [' & $GWB_BOTSHUB_BUILD & ']')
+		RenameGUI('BotHub ReVamPed [' & $GWB_BOTSHUB_BUILD & ']')
 		ApplyConfigToGUI()
 		FillConfigurationCombo()
 		GUISetState(@SW_SHOWNORMAL)
-		Info('GW Bot Hub ' & $GW_BOT_HUB_VERSION)
+		Info('BotHub ReVamPed ' & $GW_BOT_HUB_VERSION)
 		; Authentication
 		ScanAndUpdateGameClients()
 		RefreshCharactersComboBox()
@@ -381,8 +383,21 @@ Func BotHubLoop()
 EndFunc
 
 
-;~ Main loop to run farms
+;~ Main loop to run farms. v38.14: marks the run as in progress (RunMustEnd only acts inside a run) and clears the failed-travel
+;~ flag on the way in and out, so a travel that failed in one run or from a Tools button never ends another run.
 Func RunFarmLoop()
+	$run_travel_failed = False
+	$run_travel_failed_warned = False
+	$run_in_progress = True
+	Local $result = RunFarmLoopOnce()
+	$run_in_progress = False
+	$run_travel_failed = False
+	Return $result
+EndFunc
+
+
+;~ One run (the v30 RunFarmLoop body)
+Func RunFarmLoopOnce()
 	; Farm Name;Farm function;Inventory space;Farm duration
 	; v38.2: extract-leaf cache is no longer cleared on every run. It is cleared on Load,
 	; Apply, a tree tick change, and the Start button (see GuiStartButtonHandler).
@@ -895,14 +910,21 @@ Func SetupTeamUsingGlobalSettings($teamSize = $ID_TEAM_SIZE_LARGE)
 	Info('Setting up team according to GUI settings')
 	LeaveParty()
 	; Could use Eval(), it is shorter but also kind of dirty
-	For $i = 1 To $ID_TEAM_SIZE_LARGE - 1
+	; Party hero index = order in which heroes were added: it differs from the GUI slot $i when a slot is empty/invalid
+	Local $partyHeroIndex = 0
+	For $i = 1 To $teamSize - 1
 		Local $hero = $run_options_cache['team.hero_' & $i]
 		If $hero <> '' Then
+			If $HERO_IDS_FROM_NAMES[$hero] == Null Then
+				Warn('Unknown hero name in team settings (slot ' & $i & '): ' & $hero)
+				ContinueLoop
+			EndIf
 			AddHero($HERO_IDS_FROM_NAMES[$hero])
+			$partyHeroIndex += 1
 			If $run_options_cache['team.load_hero_' & $i & '_build'] Then
 				RandomSleep(500)
 				Info('Loading hero ' & $i & ' build from GUI')
-				LoadSkillTemplate($run_options_cache['team.hero_' & $i & '_build'], $i)
+				LoadSkillTemplate($run_options_cache['team.hero_' & $i & '_build'], $partyHeroIndex)
 			EndIf
 		EndIf
 	Next
@@ -1105,7 +1127,7 @@ Func Authentification($characterName)
 			; v38.9-bridgeA: reads through GWBridge when it can load, classic GWA2 otherwise (logged either way)
 			BotsHubBridgeStart(GetPID())
 		EndIf
-		RenameGUI('GW Bot Hub - ' & $characterName & ' [' & $GWB_BOTSHUB_BUILD & ']')
+		RenameGUI('BotHub ReVamPed - ' & $characterName & ' [' & $GWB_BOTSHUB_BUILD & ']')
 		$attached_for_tools = True
 	EndIf
 	Return $SUCCESS
@@ -1132,7 +1154,7 @@ Func UpdateHeartbeat()
 			$guiCreated = True
 		EndIf
 		GUISetState(@SW_SHOWNORMAL)
-		Info('GW Bot Hub ' & $GW_BOT_HUB_VERSION)
+		Info('BotHub ReVamPed ' & $GW_BOT_HUB_VERSION)
 		$gui_enabled = True
 	EndIf
 	If $gui_enabled And Not $enableGUICommand Then
@@ -1161,15 +1183,17 @@ Func AttachForTools()
 		Info('Already attached to ' & $char)
 		Return
 	EndIf
-	$character_name = $char
-	Local $result = Authentification($character_name)
+	Local $result = Authentification($char)
 	If $result == $SUCCESS Then
+		; Only remember the character once we are really attached to it
+		$character_name = $char
 		Info('Attached to Guild Wars for Tools use')
 		GUICtrlSetData($gui_label_attachstatus, 'Attached')
 		$attached_for_tools = True
-		MsgBox(0, 'Attach', 'Attached successfully. Tools are ready.')
+		; Timeout so a forgotten dialog does not block the AutoIt thread (and every Adlib) forever
+		MsgBox(0, 'Attach', 'Attached successfully. Tools are ready.', 10)
 	Else
-		MsgBox(0, 'Attach', 'Failed to attach. Make sure Guild Wars is running with that character.')
+		MsgBox(0, 'Attach', 'Failed to attach. Make sure Guild Wars is running with that character.', 10)
 	EndIf
 EndFunc
 

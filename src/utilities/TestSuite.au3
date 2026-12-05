@@ -79,6 +79,13 @@ EndFunc
 Func ManualMode()
 	Local $freePeerIndex = OpenPeersSharedMemoryBlocks()
 	Info('First free peer index: ' & $freePeerIndex)
+	; Already sharing (Manual Mode started twice): keep the existing block and Adlib
+	If GetPeerIndex() >= 0 Then Return $PAUSE
+	; -1 = every peer slot is taken: do not create 'SlaveBroadcast_-1'
+	If $freePeerIndex < 0 Then
+		Warn('No free shared memory peer slot - team effects will not be shared')
+		Return $PAUSE
+	EndIf
 	If CreatePeerSharedMemoryBlock($freePeerIndex) Then AdlibRegister('ShareTeamEffects', $HR_INTERVAL)
 	Return $PAUSE
 EndFunc
