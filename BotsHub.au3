@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.14-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.14.1-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1

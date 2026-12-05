@@ -1427,13 +1427,36 @@ Func StorageSortScanPanes()
 		$slots = 0
 		$g = GetBag($bag)
 		If $g <> Null Then $slots = DllStructGetData($g, 'slots')
-		; v38.13.4: the game also reports tabs the account does not own (e.g. tab V on an account with tabs I-IV),
-		; always empty. So a regular tab only counts as open when it holds at least one item.
-		$storage_sort_unlocked[$name] = ($slots > 0) And ($bag == $STORAGE_SORT_MATERIAL_BAG Or StorageSortBagHasItems($bag, $g))
+		; v38.13.4 / v38.14.1: the game also reports tabs the account does not own; see StorageSortTabOwned
+		$storage_sort_unlocked[$name] = StorageSortTabOwned($bag)
 	Next
 	$storage_sort_scanned = True
 	$storage_sort_lastscan = 'Last: ' & StorageSortTimeNow()
 	Return $storage_sort_scanned
+EndFunc
+
+; v38.14.1: is this storage tab owned by the account? The game also reports tabs that were never bought (always empty).
+; Regular tabs I-XIII are bought in order, so a tab counts as owned when it, or any later regular tab, holds an item
+; (an empty tab III between I, II and IV counts as owned). Empty tabs after the last tab with items are unknown and
+; skipped. The Anniversary tab counts when it holds an item. Tabs that refused a move this session are skipped.
+Func StorageSortTabOwned($bag)
+	Local $g = GetBag($bag)
+	If $g == Null Or Not IsDllStruct($g) Then Return False
+	If DllStructGetData($g, 'slots') <= 0 Then Return False
+	If $bag == $STORAGE_SORT_MATERIAL_BAG Then Return True
+	If IsDeclared('xunlai_refused_tabs') Then
+		Local $refused = Eval('xunlai_refused_tabs')
+		If IsMap($refused) And MapExists($refused, $bag) Then Return False
+	EndIf
+	If $bag == 21 Or $bag < 8 Or $bag > 20 Then Return StorageSortBagHasItems($bag, $g)
+	Local $b, $later
+	For $b = $bag To 20
+		$later = ($b == $bag) ? $g : GetBag($b)
+		If $later == Null Or Not IsDllStruct($later) Then ContinueLoop
+		If DllStructGetData($later, 'slots') <= 0 Then ContinueLoop
+		If StorageSortBagHasItems($b, $later) Then Return True
+	Next
+	Return False
 EndFunc
 
 ; True if the bag holds at least one item
@@ -1457,7 +1480,7 @@ Func StorageSortSnapshotFromGame(ByRef $settings)
 		If $g <> Null Then $slots = DllStructGetData($g, 'slots')
 		$world['slots'][$bag] = $slots
 		; v38.13.4: an empty regular tab is treated as not owned (see StorageSortScanPanes), whatever an older scan said
-		$world['unlocked'][$name] = ($slots > 0) And ($bag == $STORAGE_SORT_MATERIAL_BAG Or StorageSortBagHasItems($bag, $g))
+		$world['unlocked'][$name] = StorageSortTabOwned($bag)
 		If $slots <= 0 Then ContinueLoop
 		Local $bagItems = GetBagItemsOf($bag, $g)
 		For $slot = 1 To $slots

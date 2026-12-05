@@ -2576,10 +2576,8 @@ EndFunc
 ;~ v38.14: same rule as Sort now (v38.13.4): a regular Xunlai tab counts as owned only when it exists and holds at least one
 ;~ item. A newly bought tab is used once it holds one item.
 Func XunlaiTabIsOwned($bagIndex)
-	Local $bag = GetBag($bagIndex)
-	If Not IsDllStruct($bag) Then Return False
-	If DllStructGetData($bag, 'slots') <= 0 Then Return False
-	Return StorageSortBagHasItems($bagIndex, $bag)
+	; v38.14.1: same rule as Storage Setup / Sort now (an empty tab before a tab with items is owned too)
+	Return StorageSortTabOwned($bagIndex)
 EndFunc
 
 

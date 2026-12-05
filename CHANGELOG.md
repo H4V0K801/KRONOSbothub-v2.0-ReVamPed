@@ -19,6 +19,10 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.14.1-bridge: owned storage tab that is empty no longer shows as locked (AMG)
+
+- Storage Setup, Sort now and the store/salvage moves share one rule for which tabs the account owns. Regular tabs I-XIII are bought in order, so a tab counts as owned when it or any later tab holds an item: an empty tab III between tabs with items is owned (it showed as "N/A (locked)" in v38.13.4-v38.14). Empty tabs after the last tab with items are still skipped (they can be tabs the account never bought), and so are tabs that refused a move this session. The Anniversary tab counts when it holds an item.
+
 ## v38.14-bridge: fixes for the risks in the codebase analysis (AMG)
 
 Builds on v38.13.7-bridge. Storage Sort (`Utils-StorageSort.au3`) is unchanged; the town-pass store, salvage and buy code now use its confirmed move. No memory offsets, scan patterns, packet headers, assembly or farm routes were changed. Not run: no Au3Check (no AutoIt here), no in-game test yet.
