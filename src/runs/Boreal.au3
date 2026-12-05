@@ -295,6 +295,8 @@ Func BorealChestRun($X, $Y)
 	Local $me = GetMyAgent()
 	While GetDistanceToPoint($me, $X, $Y) > $RANGE_ADJACENT
 		If TimerDiff($runTimer) > $BOREAL_CHEST_RUN_TIMEOUT_MS Then Return $FAIL
+		; v38.14: stuck watchdog tripped or a travel failed - end the leg so the run ends (the main thread maps back)
+		If RunMustEnd() Then Return $FAIL
 		BorealSpeedRun()
 		Sleep(250)
 		$me = GetMyAgent()

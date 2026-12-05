@@ -300,6 +300,8 @@ Func CreateBotsHubGUI()
 	$gui_checkbox_salvageintocomponents = GUICtrlCreateCheckbox('Salvage into materials', 31, 252, 265, 20)
 	$gui_checkbox_extractupgrades = GUICtrlCreateCheckbox('Extract selected components before selling', 31, 278, 275, 20)
 	$gui_checkbox_usescrolls = GUICtrlCreateCheckbox('Use scrolls to enter elite zones', 31, 304, 265, 20)
+	; v38.14: loot data collection back in the hub (off by default; SQLite in data\items_database.db3)
+	$gui_checkbox_collectdata = GUICtrlCreateCheckbox('Collect loot data (SQLite)', 31, 330, 265, 20)
 	GUICtrlCreateGroup('', -99, -99, 1, 1)
 
 	$gui_group_otheroptions = GUICtrlCreateGroup('Other options', 330, 204, 295, 170)
@@ -335,6 +337,8 @@ Func CreateBotsHubGUI()
 	GUICtrlSetTip($gui_checkbox_flashwhisper, 'Flash the GW taskbar button when an incoming whisper is received while the window is not focused.')
 	GUICtrlSetTip($gui_checkbox_usescrolls, 'Automatically uses scrolls required to enter elite zones (UW, FoW, Urgoz, Deep)')
 	GUICtrlSetTip($gui_checkbox_sortitems, 'Sorts items in inventory to optimize space before loot management.')
+	GUICtrlSetTip($gui_checkbox_collectdata, 'In town, records the items in your bags (names, mods, values) in data\items_database.db3.' & @CRLF _
+		& 'Off by default. If the database can''t be opened, the log says why and the bot carries on.')
 	GUICtrlSetTip($gui_checkbox_extractupgrades, 'In town, before salvaging for materials and selling: extract the components checked under Inventory > "Extract Components"' & @CRLF _
 		& 'from items in your bags (Superior/Expert salvage kit; buys an Expert Salvage Kit if you have none).' & @CRLF _
 		& 'Items still holding a checked component are not salvaged for materials or sold. Store items protection wins.')
@@ -359,6 +363,7 @@ Func CreateBotsHubGUI()
 	GUICtrlSetOnEvent($gui_checkbox_useconsumables, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_useconsets, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_usescrolls, 'GuiOptionsHandler')
+	GUICtrlSetOnEvent($gui_checkbox_collectdata, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_gooffline, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_flashwhisper, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_sortitems, 'GuiOptionsHandler')
@@ -953,6 +958,8 @@ Func GuiOptionsHandler()
 			$run_options_cache['run.hard_mode'] = GUICtrlRead($gui_checkbox_hardmode) == $GUI_CHECKED
 		Case $gui_checkbox_salvageintocomponents
 			$run_options_cache['run.salvage_into_materials'] = GUICtrlRead($gui_checkbox_salvageintocomponents) == $GUI_CHECKED
+		Case $gui_checkbox_collectdata
+			$run_options_cache['run.collect_data'] = GUICtrlRead($gui_checkbox_collectdata) == $GUI_CHECKED
 		Case $gui_checkbox_useconsumables
 			$run_options_cache['run.consume_consumables'] = GUICtrlRead($gui_checkbox_useconsumables) == $GUI_CHECKED
 		Case $gui_checkbox_useconsets
@@ -1487,6 +1494,7 @@ Func ApplyConfigToGUI()
 	GUICtrlSetState($gui_checkbox_useconsumables, $run_options_cache['run.consume_consumables'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_useconsets, $run_options_cache['run.use_consets'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_usescrolls, $run_options_cache['run.use_scrolls'] ? $GUI_CHECKED : $GUI_UNCHECKED)
+	GUICtrlSetState($gui_checkbox_collectdata, $run_options_cache['run.collect_data'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_gooffline, $run_options_cache['run.go_offline'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_flashwhisper, $run_options_cache['run.flash_whisper'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_sortitems, $run_options_cache['run.sort_items'] ? $GUI_CHECKED : $GUI_UNCHECKED)

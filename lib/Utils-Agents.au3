@@ -94,6 +94,20 @@ EndFunc
 Global $run_deadline = 0
 ; v24: set by the stuck watchdog (Utils-StuckWatchdog.au3) when the run made no progress for 2 minutes (v30; 5 before)
 Global $stuck_watchdog_tripped = False
+; v38.14: set by TravelToOutpost when a travel failed, cleared by the next successful one and at the start of each run.
+; Most of the ~90 TravelToOutpost calls ignore the result; with this flag a failed travel ends the run at once (IsRunFailed,
+; CheckStuck, MoveTo, MoveAggroAndKill, KillFoesInArea) instead of the farm carrying on in the wrong map until the watchdog.
+Global $run_travel_failed = False
+; v38.14: True only while RunFarmLoop runs a farm, so a failed travel from a Tools button never blocks MoveTo & co.
+Global $run_in_progress = False
+Global $run_travel_failed_warned = False
+
+
+;~ v38.14: True when the current run must end now (stuck watchdog tripped, or a travel failed and was not recovered)
+Func RunMustEnd()
+	If Not $run_in_progress Then Return False
+	Return $stuck_watchdog_tripped Or $run_travel_failed
+EndFunc
 
 ;~ Did run fail ?
 Func IsRunFailed()
@@ -107,8 +121,14 @@ Func IsRunFailed()
 		Notice('Party wiped and "Return on death" is enabled, run is considered failed.')
 		Return True
 	EndIf
-	; v24: stuck watchdog tripped (no progress for 2 minutes, v30) - it already mapped back; the run ends as failed
+	; v24: stuck watchdog tripped (no progress for 2 minutes, v30) - the run ends as failed and maps back
 	If $stuck_watchdog_tripped Then Return True
+	; v38.14: a travel failed and no later travel succeeded
+	If $run_in_progress And $run_travel_failed Then
+		If Not $run_travel_failed_warned Then Warn('A travel failed earlier in this run, run is considered failed.')
+		$run_travel_failed_warned = True
+		Return True
+	EndIf
 	; Safety net for long loops that only stop on IsRunFailed(): a run far beyond its expected duration is stuck
 	If $run_deadline > 0 And IsDeclared('run_timer') And TimerDiff(Eval('run_timer')) > $run_deadline Then
 		WarnOnce('Run exceeded its hard deadline (' & Round($run_deadline / 60000) & ' min), run is considered failed.')

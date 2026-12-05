@@ -238,6 +238,8 @@ Func MagmasChestRun($X, $Y)
 	Local $lastX = DllStructGetData($me, 'X')
 	Local $lastY = DllStructGetData($me, 'Y')
 	While GetDistanceToPoint($me, $X, $Y) > $MAGMAS_ARRIVAL_DISTANCE And $blockedCounter < $MAGMAS_MAX_STUCK_ATTEMPTS
+		; v38.14: stuck watchdog tripped or a travel failed - end the leg so the run ends (the main thread maps back)
+		If RunMustEnd() Then Return $FAIL
 		MagmasDefendFunction($X, $Y)
 		$me = GetMyAgent()
 

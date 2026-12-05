@@ -19,6 +19,47 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.14-bridge: fixes for the risks in the codebase analysis (AMG)
+
+Builds on v38.13.7-bridge. Storage Sort (`Utils-StorageSort.au3`) is unchanged; the town-pass store, salvage and buy code now use its confirmed move. No memory offsets, scan patterns, packet headers, assembly or farm routes were changed. Not run: no Au3Check (no AutoIt here), no in-game test yet.
+
+**Background timers and the game command queue (analysis #1, #2)**
+- `Enqueue`, `SendPacket`, `PerformAction`, `WriteChat`/`SendChat` and `EnqueueAndWaitConsumed` now reserve the queue slot and hold a busy flag until the slot is written (`GWA2_Assembly.au3`: `QueueReserveSlot`, `QueueReleaseSlot`, `GameCommandsBusy`). An Adlib that fires in the middle of a main-thread command no longer overwrites that slot or gets its own command overwritten: its command is skipped and counted. The session summary shows the count when it is not zero ("timer command(s) held back by the queue guard").
+- `SendPacket`, `PerformAction`, `Move`, `UseSkill`, `UseHeroSkill` and `ChangeTarget` build their command struct per call instead of sharing one global struct, so an interrupting command can't change the arguments of the one being written.
+- The Adlibs that cast or read (knockdown guard, LowHealthMonitor, CombatStuckResync in `ChestFarmCommon.au3`, Heroic Refrain upkeep, Mantids, OmniFarmer healing) skip their tick while a command is being written.
+- `SendChat`: a message longer than 120 characters now sends the rest too (it was cut).
+
+**Stuck watchdog (analysis #1, #8)**
+- The first trip no longer travels from inside the Adlib. It sets the flag; `MoveTo`, `MoveAggroAndKill`, `KillFoesInArea`, `CheckStuck` and `IsRunFailed` stop on it (new `RunMustEnd()`), the farm returns, and `StuckWatchdogAfterRun` maps back on the main thread. Only if the farm still has not returned one more timeout later does the Adlib map back itself, as before. The watchdog also skips a tick while a command is being written.
+- Chest runs (`ChestFarmCommon`, `MagmasRun`, `Boreal`) and the Underworld and FoW quest loops also check `RunMustEnd()` between legs.
+- Xunlai storage gold and the 14 tabs are read for the progress signature only in an outpost (storage can't change in an explorable).
+
+**Failed travel ends the run (analysis #7)**
+- `TravelToOutpost` sets `$run_travel_failed` when it fails; a later successful travel (`DistrictTravel`, `RandomDistrictTravel`, `ResignAndReturnToOutpost` included) clears it. During a run, the flag ends the run like a stuck trip, with one warning, instead of the farm carrying on in the wrong map for two minutes. Tools buttons outside a run are not affected.
+
+**Xunlai moves in the town pass (improvement plan #2)**
+- `StoreItemInXunlaiStorage` uses the confirmed move (`StorageMoveConfirmed`) for materials, stacks and the final placement, and returns False with the reason when a move does not land, instead of returning True after a 50 ms sleep.
+- Free storage slots: tabs that hold items are used first, then empty tabs that have not refused a move. An empty tab that refuses a move (a tab the account does not own) is remembered for the session and skipped, with one warning. A newly bought, empty tab is still used.
+- `SalvageItems` parks items in storage with the same confirmed move, carries on unparked when storage is full, and always moves parked items back (also when it stops early for a missing kit).
+- `MoveItemsOutOfEquipmentBag` uses the confirmed move in outposts, and returns how many items it moved when the inventory fills up mid-way (it returned 0, so those items were not salvaged).
+- `BuyInTown`: storage room is counted in slots (the array holds bag/slot pairs, so it counted double), only real items are parked, the parking is confirmed, and the bought items stay in the inventory (the old code moved the bought item into the parking slot).
+- Mid-run salvage after emptying the equipment pack no longer tries to buy a kit in an explorable.
+- The town pass checks the watchdog flag between its steps and stops early when it is set.
+
+**Loot data (analysis #6, #9)**
+- `ConnectToDatabase` loads `sqlite3.dll` by full path from the bot folder, creates `data\` next to `BotsHub.au3`, and logs an error instead of closing the bot when the database can't be opened.
+- Setup has the **Collect loot data (SQLite)** checkbox again (`run.collect_data`, off by default).
+
+**Defaults (analysis #10)**
+- Hard mode is off by default in both the code and `conf/farm/Default Farm Configuration.json` (the JSON had it on). Weapon slot defaults to 0 (keep the current slot) in the code, like the JSON and the Setup combo.
+
+**Other**
+- Tunnels of the Forsaken: removed the outer `TrackPartyStatus` register/unregister; the farm loop already registers it (analysis #11; the double register was harmless, the analysis overstated it).
+- Manual Mode (`DynamicExecution`) refuses to run while a farm is running, checks the syntax first, and logs an error when the name is not a function (analysis #12).
+- Version strings: window title, bridge build line, README and `bridge/TESTING.md` say v38.14-bridge; the start-up log line no longer appends "(v10-improved)".
+
+Not changed: the policy risk of automation and injection (analysis #4), the missing GWBridge DLL source (#5), the About tab feedback email (#13, kept on purpose) and the farm clean-up (#14, improvement plan #5).
+
 ## v38.13.7-bridge: window title shows the real build; unknown mod models last (AMG)
 
 - The window title still said v38.13-bridge on every build since v38.13.1. It now says v38.13.7-bridge.

@@ -6,7 +6,7 @@
 	},
 	"run": {
 		"loop_mode": true,
-		"hard_mode": true,
+		"hard_mode": false,
 		"salvage_into_materials": false,
 		"consume_consumables": true,
 		"use_consets": false,

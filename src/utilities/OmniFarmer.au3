@@ -168,6 +168,8 @@ Func SteadyHealingUnit()
 	Local Static $adlibBusy = False
 	Local Static $steadyHealingHealerIndex = 0
 	Local Static $healerArray[] = [$HERO_DERVISH_1, $HERO_DERVISH_2, $HERO_DERVISH_3, $HERO_BIP_NECRO_1, $HERO_BIP_NECRO_2, $HERO_SPEED_PARAGON]
+	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
+	If GameCommandsBusy() Then Return
 
 	If $adlibBusy Then Return
 	$adlibBusy = True
@@ -201,6 +203,8 @@ EndFunc
 Func TwiceHealingUnit()
 	Local Static $adlibBusy = False
 	Local Static $steadyHealingHealerIndex = 0
+	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
+	If GameCommandsBusy() Then Return
 
 	If $adlibBusy Then Return
 	$adlibBusy = True
@@ -231,6 +235,8 @@ EndFunc
 ;~ Can be used in other farm bots - has no latency - can be used at most once every 5s
 Func BurstHealingUnit()
 	Local Static $adlibBusy = False
+	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
+	If GameCommandsBusy() Then Return
 	If $adlibBusy Then Return
 	$adlibBusy = True
 

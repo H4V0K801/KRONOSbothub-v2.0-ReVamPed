@@ -242,6 +242,8 @@ EndFunc
 
 ;~ Paragon Hero uses Fallback
 Func MantidsUseFallBack()
+	; v38.14: skip this tick while the main thread is reserving a command queue slot (next tick retries)
+	If GameCommandsBusy() Then Return
 	UseHeroSkill(1, $MANTIDS_FALLBACK)
 	AdlibUnRegister('MantidsUseFallBack')
 EndFunc

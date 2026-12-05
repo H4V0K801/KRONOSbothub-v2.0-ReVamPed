@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.13.7-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.14-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1
@@ -156,6 +156,7 @@ Global $inventory_management_cache[]
 Global $run_options_cache[]
 $run_options_cache['run.district'] = 'Random EU'
 $run_options_cache['run.loop_mode'] = True
+; v38.14: normal mode by default, matching conf/farm/Default Farm Configuration.json (hard_mode false)
 $run_options_cache['run.hard_mode'] = False
 $run_options_cache['run.consume_consumables'] = True
 $run_options_cache['run.use_consets'] = False
@@ -164,7 +165,8 @@ $run_options_cache['run.sort_items'] = False
 $run_options_cache['run.salvage_into_materials'] = False
 $run_options_cache['run.farm_materials_mid_run'] = False
 $run_options_cache['run.bags_count'] = 5
-$run_options_cache['run.weapon_slot'] = '1'
+; v38.14: 0 = keep the current weapon slot, same as the default config and the Setup combo (was '1')
+$run_options_cache['run.weapon_slot'] = 0
 $run_options_cache['run.donate_faction_points'] = True
 $run_options_cache['run.buy_faction_scrolls'] = False
 $run_options_cache['run.buy_faction_resources'] = False
@@ -381,8 +383,21 @@ Func BotHubLoop()
 EndFunc
 
 
-;~ Main loop to run farms
+;~ Main loop to run farms. v38.14: marks the run as in progress (RunMustEnd only acts inside a run) and clears the failed-travel
+;~ flag on the way in and out, so a travel that failed in one run or from a Tools button never ends another run.
 Func RunFarmLoop()
+	$run_travel_failed = False
+	$run_travel_failed_warned = False
+	$run_in_progress = True
+	Local $result = RunFarmLoopOnce()
+	$run_in_progress = False
+	$run_travel_failed = False
+	Return $result
+EndFunc
+
+
+;~ One run (the v30 RunFarmLoop body)
+Func RunFarmLoopOnce()
 	; Farm Name;Farm function;Inventory space;Farm duration
 	; v38.2: extract-leaf cache is no longer cleared on every run. It is cleared on Load,
 	; Apply, a tree tick change, and the Start button (see GuiStartButtonHandler).

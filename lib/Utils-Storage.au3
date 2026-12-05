@@ -60,6 +60,16 @@ Global Const $EXTRACT_TREE_ROOT_LEGACY = 'Extract upgrades only'
 
 #Region Inventory Management
 ;~ Function to deal with inventory before farm run
+;~ v38.14: the town pass checks the stuck watchdog between its steps and stops there (the watchdog no longer travels
+;~ from its timer on the first trip; RunFarmLoop then maps back on the main thread)
+Func InventoryManagementStoppedByWatchdog()
+	Warn('[Stuck] Town pass stopped by the stuck watchdog')
+	$extract_guard_definitions = Null
+	ResetBotsSetups()
+	Return $PAUSE
+EndFunc
+
+
 Func InventoryManagementBeforeRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 	; v38.6: no storage sort here - sorting is manual only (Sort now)
 	; v38.2: extract-leaf / store-protection caches are kept across looped town passes
@@ -83,24 +93,29 @@ Func InventoryManagementBeforeRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 		StoreItemsInXunlaiStorage(IsUnidentifiedGoldItem)
 	EndIf
 	If $run_options_cache['run.sort_items'] Then SortInventory()
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	If $cache['@identify.something'] And HasUnidentifiedItems() Then
 		TravelToOutpost($tradeTown, $district_name)
 		IdentifyItems()
 	EndIf
-	If $run_options_cache['run.collect_data'] Then
-		ConnectToDatabase()
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
+	; v38.14: a database that can't be opened is logged and skipped (it used to close the bot with a MsgBox)
+	If $run_options_cache['run.collect_data'] And ConnectToDatabase() Then
 		InitializeDatabase()
 		CompleteModelLookupTable()
 		CompleteUpgradeLookupTable()
 		StoreAllItemsData()
 		DisconnectFromDatabase()
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	; v22: extraction BEFORE salvaging for materials and selling; while the option is on, items still holding a checked
 	; component are not salvaged for materials or sold (IsHeldForExtraction) until the end of this pass
 	If IsExtractUpgradesOnly() Then ExtractSelectedComponentsBeforeSelling($tradeTown)
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	; v25: the loose components ticked under Store items > Components (the ones just extracted included) go to Xunlai storage
 	; BEFORE material salvage and selling. Storage full = logged, the pass continues (loose components are never sold or salvaged).
 	If $cache['@store.components.something'] Then StoreSelectedComponentsBeforeSelling($tradeTown)
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	If $cache['@salvage.something'] And HasItemsToSalvage() Then
 		TravelToOutpost($tradeTown, $district_name)
 		SalvageItems()
@@ -109,6 +124,7 @@ Func InventoryManagementBeforeRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 		;UpgradeWithSalvageInscriptions()
 		;SalvageMaterials()
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	If $cache['@sell.materials.something'] And (HasBasicMaterialsToTrade() Or HasRareMaterialsToTrade()) Then
 		TravelToOutpost($tradeTown, $district_name)
 		; If we have more than 60k, we risk running into the situation we cannot sell because we're too rich, so we store some in xunlai
@@ -116,17 +132,20 @@ Func InventoryManagementBeforeRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 		If $cache['@sell.materials.basic.something'] And HasBasicMaterials() Then SellBasicMaterialsToMerchant()
 		If $cache['@sell.materials.rare.something'] And HasRareMaterials() Then SellRareMaterialsToMerchant()
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	If $cache['@sell.something'] And HasItemsToSell() Then
 		TravelToOutpost($tradeTown, $district_name)
 		; If we have more than 60k, we risk running into the situation we cannot sell because we're too rich, so we store some in xunlai
 		If GetGoldCharacter() > 60000 Then BalanceCharacterGold(10000)
 		SellItemsToMerchant()
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	; Max gold in Xunlai chest is 1000 platinums
 	If $cache['Store items.Gold'] Then
 		If GetMapType() <> $ID_OUTPOST Then TravelToOutpost($tradeTown, $district_name)
 		BalanceCharacterGold(10000)
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	; TODO: generalize this for all materials
 	If GetGoldCharacter() > 10000 Then
 		If $cache['Buy items.Lockpicks'] Then
@@ -140,6 +159,7 @@ Func InventoryManagementBeforeRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 			BuyRareMaterialFromMerchantUntilPoor($ID_GLOB_OF_ECTOPLASM, 10000, $ID_OBSIDIAN_SHARD)
 		EndIf
 	EndIf
+	If $stuck_watchdog_tripped Then Return InventoryManagementStoppedByWatchdog()
 	If $cache['@store.something'] Then
 		If GetMapType() <> $ID_OUTPOST Then TravelToOutpost($tradeTown, $district_name)
 		StoreItemsInXunlaiStorage()
@@ -179,7 +199,8 @@ Func InventoryManagementMidRun($tradeTown = $ID_EYE_OF_THE_NORTH)
 	If IsExtractUpgradesOnly() Then $extract_guard_definitions = GetExtractGuardDefinitionsCached()
 	If $inventory_management_cache['@salvage.something'] Then
 		SalvageItems(False)
-		If $bags_count == 5 And MoveItemsOutOfEquipmentBag() > 0 Then SalvageItems()
+		; v38.14: no kit buying mid-run (no merchant in an explorable)
+		If $bags_count == 5 And MoveItemsOutOfEquipmentBag() > 0 Then SalvageItems(False)
 	EndIf
 	$extract_guard_definitions = Null
 	Return False
@@ -1066,6 +1087,7 @@ Func StoreSelectedComponentsBeforeSelling($tradeTown = $ID_EYE_OF_THE_NORTH)
 	If GetMapType() <> $ID_OUTPOST Then TravelToOutpost($tradeTown, $district_name)
 	Info('[Store] Storing ' & $toStore & ' component(s) ticked under Store items > Components (before salvaging/selling)')
 	Local $stored = 0
+	StorageMoveResetPace()
 	For $bagIndex = 1 To $bags_count
 		Local $bag = GetBag($bagIndex)
 		For $i = 1 To DllStructGetData($bag, 'slots')
@@ -1073,13 +1095,12 @@ Func StoreSelectedComponentsBeforeSelling($tradeTown = $ID_EYE_OF_THE_NORTH)
 			If DllStructGetData($item, 'ID') == 0 Then ContinueLoop
 			Local $match = FindStoreComponentMatch($item, $inventory_management_cache)
 			If $match == '' Then ContinueLoop
-			If Not StoreItemInXunlaiStorage($item) Then
-				Warn('[Store] Xunlai storage is full - ' & ($toStore - $stored) & ' component(s) stay in your bags (never sold or salvaged); continuing')
+			If Not StoreItemInXunlaiStorage($item, $bagIndex, $i) Then
+				Warn('[Store] Could not store (see above) - ' & ($toStore - $stored) & ' component(s) stay in your bags (never sold or salvaged); continuing')
 				Return $stored
 			EndIf
 			Debug('[Store] Stored ' & $match)
 			$stored += 1
-			RandomSleep(50)
 		Next
 	Next
 	Info('[Store] Stored ' & $stored & ' component(s)')
@@ -1697,19 +1718,39 @@ Func BuyInTown($itemID, $itemPosition, $itemPrice, $amount = 1, $stackable = Fal
 	GoToNPC($merchant)
 	RandomSleep(500)
 
-	Local $xunlaiTemporarySlot = Null
 	Local $spaceNeeded = $stackable ? 1 : $amount
+	Local $parkedCount = 0
 	; There is no space in inventory, we need to store things in Xunlai to buy items
-	If (CountSlots(1, 4) < $spaceNeeded) Then
-		$xunlaiTemporarySlot = FindChestEmptySlots()
-		If UBound($xunlaiTemporarySlot) < $spaceNeeded Then
+	; v38.14: FindChestEmptySlots returns bag, slot pairs (2 entries per slot); parking uses confirmed moves into owned
+	; tabs (MoveItemToFreeStorageSlot) and skips empty inventory slots
+	Local $toFree = $spaceNeeded - CountSlots(1, 4)
+	If $toFree > 0 Then
+		Local $xunlaiFreeSlots = FindChestEmptySlots()
+		If UBound($xunlaiFreeSlots) / 2 < $toFree Then
 			Error('Not enough space in inventory and storage to buy anything')
 			Return False
 		EndIf
-
-		For $i = 0 To $spaceNeeded - 1
-			MoveItem(GetItemBySlot(1, $i + 1), $xunlaiTemporarySlot[2 * $i], $xunlaiTemporarySlot[2 * $i + 1])
+		StorageMoveResetPace()
+		For $bagIndex = 1 To 4
+			If $parkedCount >= $toFree Then ExitLoop
+			Local $bag = GetBag($bagIndex)
+			If Not IsDllStruct($bag) Then ContinueLoop
+			For $slot = 1 To DllStructGetData($bag, 'slots')
+				If $parkedCount >= $toFree Then ExitLoop
+				Local $parkItem = GetItemBySlot($bagIndex, $slot)
+				If DllStructGetData($parkItem, 'ID') == 0 Then ContinueLoop
+				Local $parkedAt = MoveItemToFreeStorageSlot($parkItem, $bagIndex, $slot)
+				If $parkedAt[0] == 0 Then
+					Error('Could not make room in the inventory to buy: ' & $storage_move_fail_reason)
+					Return False
+				EndIf
+				$parkedCount += 1
+			Next
 		Next
+		If $parkedCount < $toFree Then
+			Error('Not enough items could be moved to storage to make room to buy')
+			Return False
+		EndIf
 	EndIf
 
 	Local $itemCount = GetInventoryItemCount($itemID)
@@ -1724,12 +1765,10 @@ Func BuyInTown($itemID, $itemPosition, $itemPrice, $amount = 1, $stackable = Fal
 	WEnd
 
 	RandomSleep(500)
-	If $xunlaiTemporarySlot <> Null Then
-		Local $freeSpace = $stackable ? 1 : $amount
-		For $i = 0 To $freeSpace - 1
-			MoveItem(GetItemByModelID($itemID), $xunlaiTemporarySlot[2 * $i], $xunlaiTemporarySlot[2 * $i + 1])
-		Next
-	EndIf
+	; v38.14: the old code moved the bought item into the parking slots (sending what was just bought to storage); the
+	; parked items now stay in storage and the bought items stay in the inventory
+	If $parkedCount > 0 Then Info($parkedCount & ' item(s) moved to Xunlai storage to make room stay there')
+	Return True
 EndFunc
 
 
@@ -1961,11 +2000,20 @@ Func SalvageItems($buyKit = True)
 	Local $uses = DllStructGetData($kit, 'Value') / 2
 
 	Local $movedItem = Null
-	If (CountSlots(1, 4) < 1) Then
+	Local $parkedSlot[] = [0, 0]
+	; v38.14: parking needs the Xunlai chest, so only in an outpost (mid-run in an explorable the salvage just goes ahead).
+	; The parking move is confirmed and only goes to a tab the account owns; with no room the salvage goes ahead unparked.
+	If (CountSlots(1, 4) < 1) And GetMapType() == $ID_OUTPOST Then
 		; There is no space in inventory, we need to store something in Xunlai chest to start the salvage
-		Local $xunlaiTemporarySlot = FindChestFirstEmptySlot()
-		$movedItem = GetItemBySlot(_Min(4, $bags_count), 1)
-		MoveItem($movedItem, $xunlaiTemporarySlot[0], $xunlaiTemporarySlot[1])
+		Local $tempFromBag = _Min(4, $bags_count)
+		Local $candidate = GetItemBySlot($tempFromBag, 1)
+		StorageMoveResetPace()
+		$parkedSlot = MoveItemToFreeStorageSlot($candidate, $tempFromBag, 1)
+		If $parkedSlot[0] == 0 Then
+			Warn('[Salvage] Could not make room in the bags (' & $storage_move_fail_reason & ') - salvaging without a free slot')
+		Else
+			$movedItem = $candidate
+		EndIf
 	EndIf
 
 	Local $trophiesAndMaterialItems[60]
@@ -1993,7 +2041,11 @@ Func SalvageItems($buyKit = True)
 					$uses -= 1
 					If $uses < 1 Then
 						$kit = GetSalvageKit($buyKit)
-						If $kit == Null Then Return False
+						If $kit == Null Then
+							; v38.14: bring the parked item back before giving up (it used to stay in storage)
+							SalvageUnparkItem($movedItem, $parkedSlot)
+							Return False
+						EndIf
 						$uses = DllStructGetData($kit, 'Value') / 2
 					EndIf
 				EndIf
@@ -2003,10 +2055,10 @@ Func SalvageItems($buyKit = True)
 
 	; Moving removed item back from Xunlai chest to empty slot in inventory to check it to salvage it too
 	If $movedItem <> Null Then
-		Local $bagEmptySlot = FindFirstEmptySlot(1, _Min(4, $bags_count))
-		MoveItem($movedItem, $bagEmptySlot[0], $bagEmptySlot[1])
-		If DefaultShouldSalvageItem($movedItem) Then
-			SalvageItem($movedItem, $kit)
+		Local $unparked = SalvageUnparkItem($movedItem, $parkedSlot)
+		$movedItem = Null
+		If IsDllStruct($unparked) And DefaultShouldSalvageItem($unparked) Then
+			SalvageItem($unparked, $kit)
 			$uses -= 1
 			If $uses < 1 Then
 				$kit = GetSalvageKit($buyKit)
@@ -2029,6 +2081,23 @@ Func SalvageItems($buyKit = True)
 			Next
 		EndIf
 	Next
+EndFunc
+
+
+;~ v38.14: moves the item SalvageItems parked in storage back to a free bag slot (confirmed). Returns the item as it now
+;~ sits in the bags, or Null when nothing was parked or it could not come back (it then stays in storage, logged).
+Func SalvageUnparkItem($movedItem, $parkedSlot)
+	If $movedItem == Null Or $parkedSlot[0] == 0 Then Return Null
+	Local $bagEmptySlot = FindFirstEmptySlot(1, _Min(4, $bags_count))
+	If $bagEmptySlot[0] == 0 Then
+		Warn('[Salvage] The item parked in storage to make room stays there: no free bag slot')
+		Return Null
+	EndIf
+	If Not StorageMoveConfirmed($movedItem, $parkedSlot[0], $parkedSlot[1], $bagEmptySlot[0], $bagEmptySlot[1]) Then
+		Warn('[Salvage] The item parked in storage to make room stays there: ' & $storage_move_fail_reason)
+		Return Null
+	EndIf
+	Return GetItemBySlot($bagEmptySlot[0], $bagEmptySlot[1])
 EndFunc
 
 
@@ -2137,15 +2206,25 @@ Func MoveItemsOutOfEquipmentBag()
 	For $slot = 1 To DllStructGetData($equipmentBag, 'slots')
 		If $countEmptySlots <= $cursor Then
 			Warn('No space in inventory to move the items out of the equipment bag')
-			Return 0
+			; v38.14: report the items already moved so the caller still salvages them
+			Return $cursor
 		EndIf
 		Local $item = GetItemBySlot(5, $slot)
 		If DllStructGetData($item, 'ModelID') <> 0 Then
 			If IsArmor($item) Then ContinueLoop
 			If Not DefaultShouldSalvageItem($item) Then ContinueLoop
-			MoveItem($item, $inventoryEmptySlots[2 * $cursor], $inventoryEmptySlots[2 * $cursor + 1])
+			; v38.14: confirmed move in an outpost (a failed move stops here and salvages what was moved); the mid-run pass
+			; in an explorable keeps the plain move, since the confirmed helper only runs in outposts
+			If GetMapType() == $ID_OUTPOST Then
+				If Not StorageMoveConfirmed($item, 5, $slot, $inventoryEmptySlots[2 * $cursor], $inventoryEmptySlots[2 * $cursor + 1]) Then
+					Warn('[Salvage] Could not move item out of the equipment bag: ' & $storage_move_fail_reason)
+					Return $cursor
+				EndIf
+			Else
+				MoveItem($item, $inventoryEmptySlots[2 * $cursor], $inventoryEmptySlots[2 * $cursor + 1])
+				RandomSleep(50)
+			EndIf
 			$cursor += 1
-			RandomSleep(50)
 		EndIf
 	Next
 	Return $cursor
@@ -2168,6 +2247,7 @@ EndFunc
 Func StoreItemsInXunlaiStorage($shouldStoreItem = DefaultShouldStoreItem)
 	Info('Storing items in Xunlai Storage')
 	Local $item, $itemID
+	StorageMoveResetPace()
 	For $bagIndex = 1 To $bags_count
 		Local $bag = GetBag($bagIndex)
 		For $i = 1 To DllStructGetData($bag, 'slots')
@@ -2175,55 +2255,78 @@ Func StoreItemsInXunlaiStorage($shouldStoreItem = DefaultShouldStoreItem)
 			$itemID = DllStructGetData($item, 'ModelID')
 			If $itemID <> 0 And $shouldStoreItem($item) Then
 				Debug('Moving ' & $bagIndex & ':' & $i)
-				If Not StoreItemInXunlaiStorage($item) Then Return False
-				RandomSleep(50)
+				If Not StoreItemInXunlaiStorage($item, $bagIndex, $i) Then Return False
 			EndIf
 		Next
 	Next
 EndFunc
 
 
-;~ Store an item in the Xunlai Storage
-Func StoreItemInXunlaiStorage($item)
-	Local $existingStacks
-	Local $itemID, $storageSlot, $amount
-	$itemID = DllStructGetData($item, 'ModelID')
-	$amount = DllStructGetData($item, 'Quantity')
+;~ Store an item in the Xunlai Storage.
+;~ v38.14: every move goes through StorageMoveConfirmed (the confirmed move helper shared with Sort now and Empty Tab: one
+;~ move at a time, checked in both slots, one re-send if the game never answered), and FindChestFirstEmptySlot only offers
+;~ tabs the account owns. Before, each move was sent blind, followed by a 50 ms pause and 'True', so a refused move (e.g.
+;~ into a tab the account does not own) left the item in the bags while the bot counted it as stored.
+;~ $fromBag/$fromSlot: where the item is (looked up in the bags when not given).
+Func StoreItemInXunlaiStorage($item, $fromBag = 0, $fromSlot = 0)
+	Local $id = DllStructGetData($item, 'ID')
+	If $fromBag == 0 And Not FindItemInBagsByID($id, $fromBag, $fromSlot) Then
+		Warn('[Store] Item ' & $id & ' is no longer in the bags')
+		Return False
+	EndIf
+	Local $itemID = DllStructGetData($item, 'ModelID')
+	Local $source
 
 	If IsMaterial($item) Then
 		Local $materialStorageLocation = $MAP_MATERIAL_LOCATION[$itemID]
-		Local $materialInStorage = GetItemBySlot(6, $materialStorageLocation)
-		Local $countMaterial = DllStructGetData($materialInStorage, 'Equipped') * 256 + DllStructGetData($materialInStorage, 'Quantity')
-		MoveItem($item, 6, $materialStorageLocation)
-		PingSleep(50)
-		$materialInStorage = GetItemBySlot(6, $materialStorageLocation)
-		Local $newCountMaterial = DllStructGetData($materialInStorage, 'Equipped') * 256 + DllStructGetData($materialInStorage, 'Quantity')
-		If $newCountMaterial - $countMaterial == $amount Then Return True
-		$amount = DllStructGetData($item, 'Quantity')
+		If StorageMoveConfirmed($item, $fromBag, $fromSlot, 6, $materialStorageLocation, DllStructGetData($item, 'Quantity'), True) Then
+			$source = GetItemBySlot($fromBag, $fromSlot)
+			If DllStructGetData($source, 'ID') <> $id Then Return True
+			; Material storage took part of the stack (slot nearly full): the rest goes to a regular tab below
+			$item = $source
+		ElseIf StorageMoveOfflineReason() <> '' Then
+			Warn('[Store] ' & $storage_move_fail_reason)
+			Return False
+		EndIf
 	EndIf
-	If (IsStackable($item) Or IsMaterial($item)) And $amount < 250 Then
-		$existingStacks = FindAllInXunlaiStorage($item)
-		For $bagIndex = 0 To UBound($existingStacks) - 1 Step 2
-			Local $existingStack = GetItemBySlot($existingStacks[$bagIndex], $existingStacks[$bagIndex + 1])
-			Local $existingAmount = DllStructGetData($existingStack, 'Quantity')
-			If $existingAmount < 250 Then
-				Debug('To ' & $existingStacks[$bagIndex] & ':' & $existingStacks[$bagIndex + 1])
-				MoveItem($item, $existingStacks[$bagIndex], $existingStacks[$bagIndex + 1])
-				PingSleep(50)
-				$amount = $amount + $existingAmount - 250
-				If $amount <= 0 Then Return True
+	If (IsStackable($item) Or IsMaterial($item)) And DllStructGetData($item, 'Quantity') < 250 Then
+		Local $existingStacks = FindAllInXunlaiStorage($item)
+		For $stackIndex = 0 To UBound($existingStacks) - 1 Step 2
+			Local $existingStack = GetItemBySlot($existingStacks[$stackIndex], $existingStacks[$stackIndex + 1])
+			If DllStructGetData($existingStack, 'Quantity') >= 250 Then ContinueLoop
+			Debug('To ' & $existingStacks[$stackIndex] & ':' & $existingStacks[$stackIndex + 1])
+			If Not StorageMoveConfirmed($item, $fromBag, $fromSlot, $existingStacks[$stackIndex], $existingStacks[$stackIndex + 1]) Then
+				Warn('[Store] ' & $storage_move_fail_reason)
+				Return False
 			EndIf
+			$source = GetItemBySlot($fromBag, $fromSlot)
+			If DllStructGetData($source, 'ID') <> $id Then Return True
+			$item = $source
 		Next
 	EndIf
-	$storageSlot = FindChestFirstEmptySlot()
+	Local $storageSlot = MoveItemToFreeStorageSlot($item, $fromBag, $fromSlot)
 	If $storageSlot[0] == 0 Then
-		Warn('Storage is full')
+		Warn($storage_move_fail_reason == 'storage is full' ? 'Storage is full' : '[Store] ' & $storage_move_fail_reason)
 		Return False
 	EndIf
-	Debug('To ' & $storageSlot[0] & ':' & $storageSlot[1])
-	MoveItem($item, $storageSlot[0], $storageSlot[1])
-	PingSleep(50)
 	Return True
+EndFunc
+
+
+;~ v38.14: finds an item by ID in bags 1..$bags_count. True and $bag/$slot set when found.
+Func FindItemInBagsByID($id, ByRef $bag, ByRef $slot)
+	If $id == 0 Then Return False
+	For $bagIndex = 1 To $bags_count
+		Local $bagItems = GetBagItemsOf($bagIndex, GetBag($bagIndex))
+		For $i = 1 To UBound($bagItems)
+			If DllStructGetData($bagItems[$i - 1], 'ID') == $id Then
+				$bag = $bagIndex
+				$slot = $i
+				Return True
+			EndIf
+		Next
+	Next
+	Return False
 EndFunc
 
 
@@ -2422,7 +2525,88 @@ EndFunc
 
 ;~ Find first empty slot in chest
 Func FindChestFirstEmptySlot()
-	Return FindFirstEmptySlot(8, 21)
+	; v38.14: the game also reports storage tabs the account has not bought (always empty, and moves into them are refused).
+	; So free slots in tabs that hold items (owned for sure) come first, then empty tabs that have not refused a move yet.
+	; MoveItemToFreeStorageSlot marks an empty tab that refuses a move, so it is skipped for the rest of the session.
+	Local $bagEmptySlot[] = [0, 0]
+	For $pass = 1 To 2
+		For $bagIndex = 8 To 21
+			If $pass == 1 And Not XunlaiTabIsOwned($bagIndex) Then ContinueLoop
+			If $pass == 2 And (XunlaiTabIsOwned($bagIndex) Or Not XunlaiTabMayBeOwned($bagIndex)) Then ContinueLoop
+			$bagEmptySlot[1] = FindEmptySlot($bagIndex)
+			If $bagEmptySlot[1] <> 0 Then
+				$bagEmptySlot[0] = $bagIndex
+				Return $bagEmptySlot
+			EndIf
+		Next
+	Next
+	$bagEmptySlot[1] = 0
+	Return $bagEmptySlot
+EndFunc
+
+
+;~ v38.14: moves an item from the bags into the first free Xunlai slot, confirmed (StorageMoveConfirmed). An empty tab that
+;~ refuses the move is remembered as not owned and the next free slot is tried. Returns the [bag, slot] used, or [0, 0]
+;~ with $storage_move_fail_reason set.
+Func MoveItemToFreeStorageSlot($item, $fromBag, $fromSlot)
+	Local $none[] = [0, 0]
+	Local $id = DllStructGetData($item, 'ID')
+	For $try = 1 To 15
+		Local $target = FindChestFirstEmptySlot()
+		If $target[0] == 0 Then
+			$storage_move_fail_reason = 'storage is full'
+			Return $none
+		EndIf
+		Local $tabWasEmpty = Not XunlaiTabIsOwned($target[0])
+		Debug('To ' & $target[0] & ':' & $target[1])
+		If StorageMoveConfirmed($item, $fromBag, $fromSlot, $target[0], $target[1]) Then Return $target
+		If StorageMoveOfflineReason() <> '' Then Return $none
+		Local $source = GetItemBySlot($fromBag, $fromSlot)
+		If $tabWasEmpty And DllStructGetData($source, 'ID') == $id And Not XunlaiTabIsOwned($target[0]) Then
+			XunlaiMarkTabRefused($target[0])
+			$item = $source
+			ContinueLoop
+		EndIf
+		Return $none
+	Next
+	Return $none
+EndFunc
+
+
+;~ v38.14: same rule as Sort now (v38.13.4): a regular Xunlai tab counts as owned only when it exists and holds at least one
+;~ item. A newly bought tab is used once it holds one item.
+Func XunlaiTabIsOwned($bagIndex)
+	Local $bag = GetBag($bagIndex)
+	If Not IsDllStruct($bag) Then Return False
+	If DllStructGetData($bag, 'slots') <= 0 Then Return False
+	Return StorageSortBagHasItems($bagIndex, $bag)
+EndFunc
+
+
+; v38.14: storage tabs that refused a move while empty this session (bag index -> True)
+Global $xunlai_refused_tabs[]
+
+
+;~ v38.14: an empty tab that exists and has not refused a move yet (it may be owned: a bought tab is empty until used)
+Func XunlaiTabMayBeOwned($bagIndex)
+	If MapExists($xunlai_refused_tabs, $bagIndex) Then Return False
+	Local $bag = GetBag($bagIndex)
+	If Not IsDllStruct($bag) Then Return False
+	Return DllStructGetData($bag, 'slots') > 0
+EndFunc
+
+
+;~ v38.14: an empty tab refused a move, so the account does not own it. Regular tabs I-XIII are bought in order, so the empty
+;~ regular tabs after it are skipped too; the Anniversary tab (bag 21) is judged on its own.
+Func XunlaiMarkTabRefused($bagIndex)
+	Local $last = ($bagIndex <= 20) ? 20 : $bagIndex
+	Local $marked = ''
+	For $b = $bagIndex To $last
+		If MapExists($xunlai_refused_tabs, $b) Or XunlaiTabIsOwned($b) Then ContinueLoop
+		$xunlai_refused_tabs[$b] = True
+		$marked &= ($marked == '' ? '' : ', ') & StorageSortPaneNameForBag($b)
+	Next
+	If $marked <> '' Then Warn('[Store] Storage tab(s) ' & $marked & ' did not take items (not owned?) - skipped for this session')
 EndFunc
 
 
@@ -2461,7 +2645,23 @@ EndFunc
 
 ;~ Find all empty slots in chest
 Func FindChestEmptySlots()
-	Return FindAllEmptySlots(8, 21)
+	; v38.14: tabs that hold items first, then empty tabs that have not refused a move (see FindChestFirstEmptySlot)
+	Local $emptySlots[0] = []
+	For $pass = 1 To 2
+		For $bagIndex = 8 To 21
+			Local $owned = XunlaiTabIsOwned($bagIndex)
+			If $pass == 1 And Not $owned Then ContinueLoop
+			If $pass == 2 And ($owned Or Not XunlaiTabMayBeOwned($bagIndex)) Then ContinueLoop
+			Local $bagEmptySlots = FindEmptySlots($bagIndex)
+			Local $count = UBound($emptySlots), $added = UBound($bagEmptySlots)
+			If $added == 0 Then ContinueLoop
+			ReDim $emptySlots[$count + $added]
+			For $k = 0 To $added - 1
+				$emptySlots[$count + $k] = $bagEmptySlots[$k]
+			Next
+		Next
+	Next
+	Return $emptySlots
 EndFunc
 
 
@@ -3402,15 +3602,32 @@ Global Const $SCHEMA_LOOKUP_UPGRADES = ['OS', 'upgrade_type', 'weapon', 'effect'
 #EndRegion Tables
 
 
-;~ Connect to the database storing information about items
+;~ Connect to the database storing information about items. v38.14: returns True/False instead of exiting the bot,
+;~ loads the sqlite3.dll shipped next to BotsHub.au3 by full path, and creates the data folder (it is not shipped).
 Func ConnectToDatabase()
-	_SQLite_Startup()
-	If @error Then Exit MsgBox(16, 'SQLite Error', 'Failed to start SQLite')
+	Local $dllPath = @ScriptDir & '\sqlite3.dll'
+	If Not FileExists($dllPath) Then
+		Error('[Data] sqlite3.dll is missing next to BotsHub.au3 - loot data not collected this pass')
+		Return False
+	EndIf
+	_SQLite_Startup($dllPath)
+	If @error Then
+		Error('[Data] Failed to start SQLite (' & $dllPath & ') - loot data not collected this pass')
+		Return False
+	EndIf
 	FileChangeDir(@ScriptDir)
-	$sqlite_db = _SQLite_Open('data\items_database.db3')
-	If @error Then Exit MsgBox(16, 'SQLite Error', 'Failed to open database: ' & _SQLite_ErrMsg())
+	Local $dataDir = @ScriptDir & '\data'
+	If Not FileExists($dataDir) Then DirCreate($dataDir)
+	Local $dbPath = $dataDir & '\items_database.db3'
+	$sqlite_db = _SQLite_Open($dbPath)
+	If @error Then
+		Error('[Data] Failed to open database ' & $dbPath & ': ' & _SQLite_ErrMsg() & ' - loot data not collected this pass')
+		_SQLite_Shutdown()
+		Return False
+	EndIf
 	;_SQLite_SetSafeMode(False)
-	Info('Opened database at ' & @ScriptDir & '\data\items_database.db3')
+	Info('Opened database at ' & $dbPath)
+	Return True
 EndFunc
 
 

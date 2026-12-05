@@ -246,7 +246,7 @@ Highlights (see [`CHANGELOG.md`](CHANGELOG.md) for every change):
 
 ## Build data
 
-- Version: **v38.13-bridge** (see [`VERSION`](VERSION) and [`BUILD-INFO.md`](BUILD-INFO.md)).
+- Version: **v38.14-bridge** (see [`VERSION`](VERSION) and [`BUILD-INFO.md`](BUILD-INFO.md)).
 - [`BUILD-INFO.md`](BUILD-INFO.md) lists the SHA-256 hash of every file in this release.
 - Developer notes: [`ANALYSIS.md`](ANALYSIS.md), [`CHANGELOG-FIXES.md`](CHANGELOG-FIXES.md),
   [`TESTING.md`](TESTING.md), and the original project's README in
