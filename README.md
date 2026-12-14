@@ -141,8 +141,8 @@ Components ticks and a kit in your bags; it does not buy a kit and does not need
 | **Inventory** | The loot tree: Pick up items, Identify items, Extract Components, Store items, Salvage items, Sell items, Buy items. Buttons: Expand all, Reduce all, Load, Save, Apply changes. |
 | **Follower** | ⚠️ **Under construction.** Follows a party leader by exact character name (*Start Follower*), with leash and options. Everything works except **Bonder Mode**, which is not working yet: leave it on *None*. |
 | **Titles** | Reputation and consumable title progress, with *Eat all sweets*, *Drink all alcohol* and *Use all party items*. |
-| **Tools** | Ecto/Gold conversions, **Attach to Guild Wars**, *Reset session stats*, *Open Storage*, *Manually extract selected components*, *Empty storage tab*, and **Sorting Inventory** (*Setup* and *Sort now*). |
-| **About** | About this edition, the original project link and the feedback email. |
+| **Tools** | **QoL Tools** (*Ectoplasm -> Max Gold Storage*, *All Gold -> Lockpicks*, *Runes/Insignia -> Gold*), **Attach to Guild Wars**, *Reset session stats*, *Open Storage*, *Manually extract selected components*, *Empty storage tab*, and **Sorting Inventory** (*Setup* and *Sort now*). |
+| **About** | About this edition, the original project link, the feedback email, the build version and the development start date. |
 
 The **Xunlai chest** button at the top right opens your storage from any tab (once attached). Next to it are the
 **template box** (saved farm settings) and the **save** icon.
@@ -159,17 +159,22 @@ The **Xunlai chest** button at the top right opens your storage from any tab (on
 
 Attach first (see above). Stand in an outpost or town for the trading tools.
 
-- **Convert Ectos to Gold**: sells **all** Globs of Ectoplasm in your bags, one at a time, to a Rare Material
+- **Ectoplasm -> Max Gold Storage**: sells **all** Globs of Ectoplasm in your bags, one at a time, to a Rare Material
   Trader (the nearest NPC; in Eye of the North and Embark Beach it walks to the known trader, and if the trader does
   not answer it travels to Eye of the North once). It quotes, sells, confirms, then sells the next one. Before a
   sale would take your carried gold over the **100,000** cap it deposits your gold into Xunlai storage and goes on.
   It stops when no ectos are left, when storage gold is full (1,000,000) or when the trader does not answer.
   Ectos already in storage are not sold.
-- **Convert Gold to Lockpicks**: spends your gold on Lockpicks at a merchant that sells them (the nearest NPC,
+- **All Gold -> Lockpicks**: spends your gold on Lockpicks at a merchant that sells them (the nearest NPC,
   otherwise it travels to the Eye of the North merchant). It buys in batches of up to 80, at 1,500g each, or 1,200g
   at Factions alliance-discount merchants. When carried gold runs short it **withdraws gold from storage** and keeps
   buying. It stops when there is no gold left in your bags or storage, or when your bags (1-4) have no room for
   more lockpicks. No gold reserve is kept.
+- **Runes/Insignia -> Gold**: sells **every** rune and insignia in your bags (1-4) to a Rune Trader, one at a time
+  (quote, sell, confirm, next). Keep and Store items rules are not applied and there is no price limit: store any
+  rune you want to keep first. It uses the Rune Trader next to you; otherwise it travels to Eye of the North and finds
+  its Rune Trader (Staci Magicalsen). Weapon mods and inscriptions are never sold. Gold over the 100,000 carried cap
+  goes to storage; it stops when storage gold is full (1,000,000) or after 3 failures in a row.
 - **Attach to Guild Wars**: attaches to the character selected in the character box.
 - **Reset session stats**: resets the session counters on the Main tab.
 - **Open Storage**: opens the Xunlai storage window (view-only in explorable areas). The chest button at the top
@@ -241,7 +246,7 @@ Highlights (see [`CHANGELOG.md`](CHANGELOG.md) for every change):
 
 ## Build data
 
-- Version: **v38.12-bridge** (see [`VERSION`](VERSION) and [`BUILD-INFO.md`](BUILD-INFO.md)).
+- Version: **v38.14-bridge** (see [`VERSION`](VERSION) and [`BUILD-INFO.md`](BUILD-INFO.md)).
 - [`BUILD-INFO.md`](BUILD-INFO.md) lists the SHA-256 hash of every file in this release.
 - Developer notes: [`ANALYSIS.md`](ANALYSIS.md), [`CHANGELOG-FIXES.md`](CHANGELOG-FIXES.md),
   [`TESTING.md`](TESTING.md), and the original project's README in

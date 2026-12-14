@@ -1,4 +1,4 @@
-# BotsHub v38.12-bridge: how to test the bridge (reads only)
+# BotsHub v38.14-bridge: how to test the bridge (reads only)
 
 This build includes GWBridge. It is the same bot, plus one change: when it attaches to a game client, it loads
 a small helper (GWBridge) into that client. Game *reads* (your position, energy, skill recharge, map, target, bags)
@@ -18,21 +18,21 @@ says so.
 
 ## Install (separate from any other copy)
 
-1. Unzip `BotHub2.0_v38.12-bridge.zip` into a **new folder**, for example `C:\BotsHub-bridgeA\`. You get
+1. Unzip the BotHub2.0 zip into a **new folder**, for example `C:\BotsHub-bridgeA\`. You get
    `C:\BotsHub-bridgeA\BotHub2.0\...`. Do not unzip it over another BotHub2.0 folder.
 2. Copy over your own settings if you want them: your `conf` files (run configs, loot JSONs). This copy ships only the
    Default configs and Masterloot.json.
 3. Check that `BotHub2.0\bridge\bin\` contains `GWBridge.dll` and `gwca.dll`. Both must stay together in that folder.
    Some antivirus tools quarantine DLLs that get loaded into other programs. If either file goes missing, the bot
    just runs classic and logs why.
-4. Start `BotHub2.0\BotsHub.au3` with 32-bit AutoIt, as usual. The window title says **GW Bot Hub [v38.12-bridge]**.
+4. Start `BotHub2.0\BotsHub.au3` with 32-bit AutoIt, as usual. The window title says **BotHub ReVamPed [v38.14-bridge]**.
 
 ## What to look for in the log
 
 At start:
 
-    BotsHub 2.0 v38.12-bridge (v10-improved) | AutoIt ...
-    GWBridge test build v38.12-bridge: the bridge starts when the bot attaches to a game client (reads only, commands stay classic GWA2)
+    BotsHub 2.0 v38.14-bridge | AutoIt ...
+    GWBridge test build v38.14-bridge: the bridge starts when the bot attaches to a game client (reads only, commands stay classic GWA2)
 
 When it attaches to your character, you get exactly one of these:
 

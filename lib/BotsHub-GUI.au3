@@ -114,7 +114,7 @@ Global Const $AVAILABLE_FARMS = '|Asuran|Boreal|CoF|Corsairs|Deldrimor|Drake Fle
 Global $gui_botshub, $gui_tabs_parent, $gui_tab_main, $gui_tab_runoptions, $gui_tab_lootoptions, $gui_tab_farminfos, $gui_tab_lootoptions, $gui_tab_teamoptions
 Global $gui_tab_tools, $gui_tab_follower, $gui_tab_titles, $gui_tab_about, $gui_label_status, $gui_label_attachstatus, $gui_label_q8count
 Global $gui_button_ectotogold, $gui_button_goldtolockpicks, $gui_button_extractupgrades, $gui_button_attach, $gui_button_resetstats, $gui_label_extractupgrades
-Global $gui_button_toolsopenstorage
+Global $gui_button_toolsopenstorage, $gui_button_runestogold
 Global $gui_combo_emptytab, $gui_button_emptytab, $gui_label_emptytab, $gui_button_storagesetup, $gui_button_sortnow_tools
 Global $gui_checkbox_extractupgrades, $gui_checkbox_logchests, $gui_checkbox_autoattach, $gui_checkbox_returnondeath
 Global $gui_checkbox_follower_permasf, $gui_checkbox_follower_openchests, $gui_checkbox_follower_leadertarget
@@ -134,6 +134,9 @@ Global $gui_label_manualmode, $gui_input_manualmode, $gui_button_manualmode, $gu
 Global $gui_about_title, $gui_about_github, $gui_about_email
 Global Const $ABOUT_GITHUB_URL = 'https://github.com/caustic-kronos/BotsHub'
 Global Const $ABOUT_EMAIL = 'alphametagamma420@gmail.com'
+; v38.13: About tab name, and the date work on this bot started ('in development since', AMG) - change here only
+Global Const $ABOUT_PRODUCT_NAME = 'BotHub ReVamPed'
+Global Const $ABOUT_WORK_STARTED = 'August 24, 2026'
 
 Global $gui_group_runinfos, _
 		$gui_label_runs_text, $gui_label_runs_value, $gui_label_successes_text, $gui_label_successes_value, $gui_label_failures_text, $gui_label_failures_value, $gui_label_successratio_text, $gui_label_successratio_value, _
@@ -180,7 +183,7 @@ Global $loot_tree_id_paths[]
 ;------------------------------------------------------
 Func CreateBotsHubGUI()
 	; -1, -1 automatically positions GUI in the middle of the screen, alternatively can do calculations with inbuilt @DesktopWidth and @DesktopHeight
-	$gui_botshub = GUICreate('GW Bot Hub', 650, 500, -1, -1)
+	$gui_botshub = GUICreate('BotHub ReVamPed', 650, 500, -1, -1)
 	GUISetBkColor($THEME_WINDOW_BG, $gui_botshub)
 	; v28: window / taskbar icon (inverted helmet); skipped if the file is missing (compiled exe keeps its embedded icon)
 	If FileExists(@ScriptDir & '\assets\icon\BotsHub.ico') Then GUISetIcon(@ScriptDir & '\assets\icon\BotsHub.ico', -1, $gui_botshub)
@@ -297,6 +300,8 @@ Func CreateBotsHubGUI()
 	$gui_checkbox_salvageintocomponents = GUICtrlCreateCheckbox('Salvage into materials', 31, 252, 265, 20)
 	$gui_checkbox_extractupgrades = GUICtrlCreateCheckbox('Extract selected components before selling', 31, 278, 275, 20)
 	$gui_checkbox_usescrolls = GUICtrlCreateCheckbox('Use scrolls to enter elite zones', 31, 304, 265, 20)
+	; v38.14: loot data collection back in the hub (off by default; SQLite in data\items_database.db3)
+	$gui_checkbox_collectdata = GUICtrlCreateCheckbox('Collect loot data (SQLite)', 31, 330, 265, 20)
 	GUICtrlCreateGroup('', -99, -99, 1, 1)
 
 	$gui_group_otheroptions = GUICtrlCreateGroup('Other options', 330, 204, 295, 170)
@@ -332,6 +337,8 @@ Func CreateBotsHubGUI()
 	GUICtrlSetTip($gui_checkbox_flashwhisper, 'Flash the GW taskbar button when an incoming whisper is received while the window is not focused.')
 	GUICtrlSetTip($gui_checkbox_usescrolls, 'Automatically uses scrolls required to enter elite zones (UW, FoW, Urgoz, Deep)')
 	GUICtrlSetTip($gui_checkbox_sortitems, 'Sorts items in inventory to optimize space before loot management.')
+	GUICtrlSetTip($gui_checkbox_collectdata, 'In town, records the items in your bags (names, mods, values) in data\items_database.db3.' & @CRLF _
+		& 'Off by default. If the database can''t be opened, the log says why and the bot carries on.')
 	GUICtrlSetTip($gui_checkbox_extractupgrades, 'In town, before salvaging for materials and selling: extract the components checked under Inventory > "Extract Components"' & @CRLF _
 		& 'from items in your bags (Superior/Expert salvage kit; buys an Expert Salvage Kit if you have none).' & @CRLF _
 		& 'Items still holding a checked component are not salvaged for materials or sold. Store items protection wins.')
@@ -356,6 +363,7 @@ Func CreateBotsHubGUI()
 	GUICtrlSetOnEvent($gui_checkbox_useconsumables, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_useconsets, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_usescrolls, 'GuiOptionsHandler')
+	GUICtrlSetOnEvent($gui_checkbox_collectdata, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_gooffline, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_flashwhisper, 'GuiOptionsHandler')
 	GUICtrlSetOnEvent($gui_checkbox_sortitems, 'GuiOptionsHandler')
@@ -526,12 +534,22 @@ Func CreateBotsHubGUI()
 	GUICtrlCreateTabItem('')
 	; === Tools tab ===
 	$gui_tab_tools = GUICtrlCreateTabItem('Tools')
-	GUICtrlCreateGroup('Ecto to Gold', 21, 39, 604, 100)
-	$gui_button_ectotogold = GUICtrlCreateButton('Convert Ectos to Gold', 31, 64, 180, 30)
+	; v38.13: 'QoL Tools' (approved mockup tools/out/mockups/bridge_tools_qol_mockup.png): three buttons, one help line
+	GUICtrlCreateGroup('QoL Tools', 21, 39, 604, 100)
+	$gui_button_ectotogold = GUICtrlCreateButton('Ectoplasm -> Max Gold Storage', 31, 64, 190, 30)
 	GUICtrlSetOnEvent($gui_button_ectotogold, 'GuiToolsTabButtonHandler')
-	$gui_button_goldtolockpicks = GUICtrlCreateButton('Convert Gold to Lockpicks', 220, 64, 180, 30)
+	$gui_button_goldtolockpicks = GUICtrlCreateButton('All Gold -> Lockpicks', 228, 64, 190, 30)
 	GUICtrlSetOnEvent($gui_button_goldtolockpicks, 'GuiToolsTabButtonHandler')
-	GUICtrlCreateLabel('Stand by rare material trader with ectos in inventory.', 31, 104, 500, 20)
+	$gui_button_runestogold = GUICtrlCreateButton('Runes/Insignia -> Gold', 425, 64, 190, 30)
+	GUICtrlSetOnEvent($gui_button_runestogold, 'GuiToolsTabButtonHandler')
+	GUICtrlSetTip($gui_button_ectotogold, 'Sells every Glob of Ectoplasm in your bags to the Rare Material Trader, one at a time.' & @CRLF _
+		& 'Gold is moved to storage before you would carry more than 100k; stops when storage holds 1,000,000.')
+	GUICtrlSetTip($gui_button_goldtolockpicks, 'Buys as many Lockpicks as your carried gold and storage gold pay for (1,500g, or 1,200g at Factions discount merchants).' & @CRLF _
+		& 'Uses the merchant next to you, or travels to the Eye of the North merchant.')
+	GUICtrlSetTip($gui_button_runestogold, 'Sells EVERY rune and insignia in bags 1-4 to a Rune Trader, one at a time (no keep rules, no price limit).' & @CRLF _
+		& 'Uses the Rune Trader next to you, or travels to Eye of the North (Staci Magicalsen).' & @CRLF _
+		& 'Gold is moved to storage before you would carry more than 100k; stops when storage holds 1,000,000.')
+	GUICtrlCreateLabel('Stand next to the trader with the items in your bags: Rare Material Trader (Ectoplasm), Merchant (Lockpicks), Rune Trader (Runes/Insignia - travels to one if needed). Gold over 100k goes to storage.', 31, 101, 584, 32)
 	GUICtrlCreateGroup('', -99, -99, 1, 1)
 	; v37: Tools button renamed 'Manually extract selected components' (wider so the caption is not clipped)
 	GUICtrlCreateGroup('Other tools', 21, 149, 604, 135)
@@ -544,14 +562,15 @@ Func CreateBotsHubGUI()
 	GUICtrlSetTip($gui_button_toolsopenstorage, 'Open Xunlai storage window. Works remotely - view only from explorable areas. Also works while a farm is running.')
 	$gui_button_extractupgrades = GUICtrlCreateButton('Manually extract selected components', 31, 212, 280, 30)
 	GUICtrlSetOnEvent($gui_button_extractupgrades, 'GuiToolsTabButtonHandler')
-	$gui_label_extractupgrades = GUICtrlCreateLabel('Specified items must be in your inventory (bags 1-4), with an Expert or Superior salvage kit.', 321, 214, 295, 30)
+	$gui_label_extractupgrades = GUICtrlCreateLabel('Extracts the components ticked in Inventory > Extract Components from items in bags 1-4. Needs an Expert or Superior Salvage Kit.', 321, 208, 295, 42)
 	Local $manualExtractTip = 'Extracts the components checked under Inventory > "Extract Components" from the items in your inventory now.' & @CRLF _
 		& 'Does not use the Setup "Extract selected components before selling" checkbox - that only gates automatic extraction in the town pass.' & @CRLF _
 		& 'The specified items must be in your inventory (bags 1-4, not equipped, identified) and you need an Expert or Superior salvage kit.' & @CRLF _
 		& 'Store items protection wins. No kit is bought here (the town pass buys one when automatic extraction is on).'
 	GUICtrlSetTip($gui_button_extractupgrades, $manualExtractTip)
 	GUICtrlSetTip($gui_label_extractupgrades, $manualExtractTip)
-	$gui_label_attachstatus = GUICtrlCreateLabel('Not attached', 31, 254, 500, 20)
+	$gui_label_attachstatus = GUICtrlCreateLabel('Not attached', 31, 256, 100, 20)
+	GUICtrlCreateLabel('Attach first. Tools only run while no farm is running (press Pause and wait).', 140, 256, 475, 20)
 	GUICtrlCreateGroup('', -99, -99, 1, 1)
 	; v24: empty one Xunlai storage tab into the inventory
 	GUICtrlCreateGroup('Empty storage tab', 21, 294, 604, 75)
@@ -560,7 +579,7 @@ Func CreateBotsHubGUI()
 	GUICtrlSetData($gui_combo_emptytab, StorageTabComboList(), 'I')
 	$gui_button_emptytab = GUICtrlCreateButton('Empty Tab', 221, 316, 120, 28)
 	GUICtrlSetOnEvent($gui_button_emptytab, 'GuiToolsTabButtonHandler')
-	$gui_label_emptytab = GUICtrlCreateLabel('Moves the tab into your inventory one item at a time, from slot 1. In an outpost or town; stops when the inventory is full.', 351, 314, 265, 45)
+	$gui_label_emptytab = GUICtrlCreateLabel('Moves every item from the chosen storage tab into your bags, slot 1 first. Use in a town or outpost. Stops when your bags are full.', 351, 312, 265, 45)
 	Local $emptyTabTip = 'Takes every item of the selected Xunlai storage tab (I to XIII, or the Anniversary tab) and moves it into your' & @CRLF _
 		& 'inventory (bags 1-4), one by one starting with slot 1. Stacks top up the same item already in your bags first.' & @CRLF _
 		& 'Only in an outpost or town, not while a farm runs. Stops and logs when your inventory is full.'
@@ -574,7 +593,7 @@ Func CreateBotsHubGUI()
 	; v38.9: About tab (after Tools). Tab index 7 remains Tools, so StorageSetupOnTabChange is unchanged.
 	$gui_tab_about = GUICtrlCreateTabItem('About')
 	_GUICtrlTab_SetBkColor($gui_botshub, $gui_tabs_parent, $THEME_PANEL_BG)
-	$gui_about_title = GUICtrlCreateLabel('BotsHub 2.0', 31, 50, 580, 24)
+	$gui_about_title = GUICtrlCreateLabel($ABOUT_PRODUCT_NAME, 31, 50, 580, 24)
 	GUICtrlSetFont($gui_about_title, 12, 800)
 	GUICtrlCreateLabel('BotsHub 2.0 is AMG''s enhanced edition of BotsHub, the AutoIt automation hub for Guild Wars 1. It keeps the original framework and adds the inventory, farming, and quality-of-life work developed for this edition.', 31, 84, 580, 48)
 	GUICtrlCreateLabel('Original BotsHub', 31, 144, 580, 18)
@@ -593,6 +612,11 @@ Func CreateBotsHubGUI()
 	GUICtrlSetCursor($gui_about_email, 12)
 	GUICtrlSetTip($gui_about_email, 'Write to AMG')
 	GUICtrlSetOnEvent($gui_about_email, 'AboutOpenEmail')
+	; v38.13: build number and the date work on the bot started
+	GUICtrlCreateLabel('Build', 31, 308, 580, 18)
+	GUICtrlSetFont(-1, 9, 800)
+	GUICtrlCreateLabel('Version: ' & $GWB_BOTSHUB_BUILD, 31, 330, 580, 18)
+	GUICtrlCreateLabel($ABOUT_PRODUCT_NAME & ' has been in development since ' & $ABOUT_WORK_STARTED & '.', 31, 352, 580, 18)
 	GUICtrlCreateTabItem('')
 	; v31: dark theme (lib/BotsHub-Theme.au3, colours in lib/BotsHub-Theme-Colors.au3)
 	Local $themeTabItems[] = [$gui_tab_main, $gui_tab_runoptions, $gui_tab_farminfos, $gui_tab_teamoptions, $gui_tab_lootoptions, $gui_tab_follower, $gui_tab_titles, $gui_tab_tools, $gui_tab_about]
@@ -675,6 +699,9 @@ Func WM_COMMAND_Handler($windowHandle, $messageCode, $packedParameters, $control
 	Local $controlID = BitAND($packedParameters, 0xFFFF)
 
 	Switch $controlID
+		Case $gui_button_sortnow_tools, $gui_ss_sortnow
+			; v38.13.1: runs even while a sort is busy, so the same button can stop it (BN_CLICKED = 0)
+			If $controlID <> 0 And $notificationCode = 0 Then StorageSortButtonClicked()
 		Case $gui_combo_characterchoice
 			; Auto-attach is handled by the OnEvent handler (GuiMainButtonHandler) on selection. Doing it here fired on every
 			; combo notification (focus, dropdown, close...) and showed blocking MsgBoxes inside a window-message handler.
@@ -931,6 +958,8 @@ Func GuiOptionsHandler()
 			$run_options_cache['run.hard_mode'] = GUICtrlRead($gui_checkbox_hardmode) == $GUI_CHECKED
 		Case $gui_checkbox_salvageintocomponents
 			$run_options_cache['run.salvage_into_materials'] = GUICtrlRead($gui_checkbox_salvageintocomponents) == $GUI_CHECKED
+		Case $gui_checkbox_collectdata
+			$run_options_cache['run.collect_data'] = GUICtrlRead($gui_checkbox_collectdata) == $GUI_CHECKED
 		Case $gui_checkbox_useconsumables
 			$run_options_cache['run.consume_consumables'] = GUICtrlRead($gui_checkbox_useconsumables) == $GUI_CHECKED
 		Case $gui_checkbox_useconsets
@@ -1465,6 +1494,7 @@ Func ApplyConfigToGUI()
 	GUICtrlSetState($gui_checkbox_useconsumables, $run_options_cache['run.consume_consumables'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_useconsets, $run_options_cache['run.use_consets'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_usescrolls, $run_options_cache['run.use_scrolls'] ? $GUI_CHECKED : $GUI_UNCHECKED)
+	GUICtrlSetState($gui_checkbox_collectdata, $run_options_cache['run.collect_data'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_gooffline, $run_options_cache['run.go_offline'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_flashwhisper, $run_options_cache['run.flash_whisper'] ? $GUI_CHECKED : $GUI_UNCHECKED)
 	GUICtrlSetState($gui_checkbox_sortitems, $run_options_cache['run.sort_items'] ? $GUI_CHECKED : $GUI_UNCHECKED)
@@ -2168,6 +2198,11 @@ Func GuiToolsTabButtonHandler()
 			If Not IsAttachedForTools() Then Return
 			Info('Converting gold to lockpicks...')
 			ConvertGoldToLockpicks()
+		Case $gui_button_runestogold
+			If Not IsAttachedForTools() Then Return
+			Info('Selling runes and insignias for gold...')
+			ConvertRunesToGold()
+			ItemsPanelRefresh(True)
 		Case $gui_button_extractupgrades
 			If Not IsAttachedForTools() Then Return
 			Info('Manually extracting selected components...')

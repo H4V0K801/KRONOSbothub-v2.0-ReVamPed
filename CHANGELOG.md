@@ -19,6 +19,98 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.14.2-bridge: background timers cut in again (AMG)
+
+- v38.14 dropped a timer's (Adlib's) game command when it fired while the main thread was writing one, and the timers skipped their tick at that moment. AMG saw the Tasca chest run lose its fluidity (success rate down from about 40-50% to 17-25%). Timers are meant to cut in, for example to recast or escape, and then let the main action carry on.
+- Now a timer's command is never dropped or skipped: it takes the next queue slot and the game runs it right after the main thread's command. The per-call command structs from v38.14 stay, so a timer still can't change the fields of a command being written. Overlaps are only counted in the session summary.
+- Removed the tick skips added in v38.14 to LowHealthMonitor, CombatStuckResync, ChestKnockdownGuard, Mantids, Heroic Refrain and OmniFarmer.
+- Not run: no Au3Check, needs an in-game test.
+
+## v38.14.1-bridge: owned storage tab that is empty no longer shows as locked (AMG)
+
+- Storage Setup, Sort now and the store/salvage moves share one rule for which tabs the account owns. Regular tabs I-XIII are bought in order, so a tab counts as owned when it or any later tab holds an item: an empty tab III between tabs with items is owned (it showed as "N/A (locked)" in v38.13.4-v38.14). Empty tabs after the last tab with items are still skipped (they can be tabs the account never bought), and so are tabs that refused a move this session. The Anniversary tab counts when it holds an item.
+
+## v38.14-bridge: fixes for the risks in the codebase analysis (AMG)
+
+Builds on v38.13.7-bridge. Storage Sort (`Utils-StorageSort.au3`) is unchanged; the town-pass store, salvage and buy code now use its confirmed move. No memory offsets, scan patterns, packet headers, assembly or farm routes were changed. Not run: no Au3Check (no AutoIt here), no in-game test yet.
+
+**Background timers and the game command queue (analysis #1, #2)**
+- `Enqueue`, `SendPacket`, `PerformAction`, `WriteChat`/`SendChat` and `EnqueueAndWaitConsumed` now reserve the queue slot and hold a busy flag until the slot is written (`GWA2_Assembly.au3`: `QueueReserveSlot`, `QueueReleaseSlot`, `GameCommandsBusy`). An Adlib that fires in the middle of a main-thread command no longer overwrites that slot or gets its own command overwritten: its command is skipped and counted. The session summary shows the count when it is not zero ("timer command(s) held back by the queue guard").
+- `SendPacket`, `PerformAction`, `Move`, `UseSkill`, `UseHeroSkill` and `ChangeTarget` build their command struct per call instead of sharing one global struct, so an interrupting command can't change the arguments of the one being written.
+- The Adlibs that cast or read (knockdown guard, LowHealthMonitor, CombatStuckResync in `ChestFarmCommon.au3`, Heroic Refrain upkeep, Mantids, OmniFarmer healing) skip their tick while a command is being written.
+- `SendChat`: a message longer than 120 characters now sends the rest too (it was cut).
+
+**Stuck watchdog (analysis #1, #8)**
+- The first trip no longer travels from inside the Adlib. It sets the flag; `MoveTo`, `MoveAggroAndKill`, `KillFoesInArea`, `CheckStuck` and `IsRunFailed` stop on it (new `RunMustEnd()`), the farm returns, and `StuckWatchdogAfterRun` maps back on the main thread. Only if the farm still has not returned one more timeout later does the Adlib map back itself, as before. The watchdog also skips a tick while a command is being written.
+- Chest runs (`ChestFarmCommon`, `MagmasRun`, `Boreal`) and the Underworld and FoW quest loops also check `RunMustEnd()` between legs.
+- Xunlai storage gold and the 14 tabs are read for the progress signature only in an outpost (storage can't change in an explorable).
+
+**Failed travel ends the run (analysis #7)**
+- `TravelToOutpost` sets `$run_travel_failed` when it fails; a later successful travel (`DistrictTravel`, `RandomDistrictTravel`, `ResignAndReturnToOutpost` included) clears it. During a run, the flag ends the run like a stuck trip, with one warning, instead of the farm carrying on in the wrong map for two minutes. Tools buttons outside a run are not affected.
+
+**Xunlai moves in the town pass (improvement plan #2)**
+- `StoreItemInXunlaiStorage` uses the confirmed move (`StorageMoveConfirmed`) for materials, stacks and the final placement, and returns False with the reason when a move does not land, instead of returning True after a 50 ms sleep.
+- Free storage slots: tabs that hold items are used first, then empty tabs that have not refused a move. An empty tab that refuses a move (a tab the account does not own) is remembered for the session and skipped, with one warning. A newly bought, empty tab is still used.
+- `SalvageItems` parks items in storage with the same confirmed move, carries on unparked when storage is full, and always moves parked items back (also when it stops early for a missing kit).
+- `MoveItemsOutOfEquipmentBag` uses the confirmed move in outposts, and returns how many items it moved when the inventory fills up mid-way (it returned 0, so those items were not salvaged).
+- `BuyInTown`: storage room is counted in slots (the array holds bag/slot pairs, so it counted double), only real items are parked, the parking is confirmed, and the bought items stay in the inventory (the old code moved the bought item into the parking slot).
+- Mid-run salvage after emptying the equipment pack no longer tries to buy a kit in an explorable.
+- The town pass checks the watchdog flag between its steps and stops early when it is set.
+
+**Loot data (analysis #6, #9)**
+- `ConnectToDatabase` loads `sqlite3.dll` by full path from the bot folder, creates `data\` next to `BotsHub.au3`, and logs an error instead of closing the bot when the database can't be opened.
+- Setup has the **Collect loot data (SQLite)** checkbox again (`run.collect_data`, off by default).
+
+**Defaults (analysis #10)**
+- Hard mode is off by default in both the code and `conf/farm/Default Farm Configuration.json` (the JSON had it on). Weapon slot defaults to 0 (keep the current slot) in the code, like the JSON and the Setup combo.
+
+**Other**
+- Tunnels of the Forsaken: removed the outer `TrackPartyStatus` register/unregister; the farm loop already registers it (analysis #11; the double register was harmless, the analysis overstated it).
+- Manual Mode (`DynamicExecution`) refuses to run while a farm is running, checks the syntax first, and logs an error when the name is not a function (analysis #12).
+- Version strings: window title, bridge build line, README and `bridge/TESTING.md` say v38.14-bridge; the start-up log line no longer appends "(v10-improved)".
+
+Not changed: the policy risk of automation and injection (analysis #4), the missing GWBridge DLL source (#5), the About tab feedback email (#13, kept on purpose) and the farm clean-up (#14, improvement plan #5).
+
+## v38.13.7-bridge: window title shows the real build; unknown mod models last (AMG)
+
+- The window title still said v38.13-bridge on every build since v38.13.1. It now says v38.13.7-bridge.
+- By type / By rarity: an upgrade whose model is not one of the known weapon parts now sorts after the weapon groups instead of before them.
+
+## v38.13.6-bridge: bags join the sort even when storage is full (AMG)
+
+- Items in bags 1-4 whose type is ticked on a tab now always join the sorted list (reserved slots excepted), whether or not the bags are ticked in Setup and even when storage is full. Storage gets the first items of the list in order; what does not fit (the end of the list) goes to or stays in the bags, so the bags hold whole groups instead of strays whose twins are in storage. Needs a free slot or two in the bags to swap through.
+
+## v38.13.5-bridge: weapon upgrades sorted by weapon (AMG)
+
+- By type and By rarity now keep each weapon's upgrades together: axe grips then axe hafts, bow grips then bow strings, dagger handles then tangs, hammer grips then hafts, scythe grips then snathes, spear grips then spearheads, staff wrappings then heads, sword pommels then hilts, then focus cores, shield handles and wand wrappings, then inscriptions (martial, off-hand, focus, spellcasting, general, all). Identical mods still sit side by side within each part. By model ID is unchanged.
+
+## v38.13.4-bridge: empty-then-fill sort, unowned tabs ignored (AMG)
+
+- **Tabs you don't own are ignored.** The game also reports storage tabs the account hasn't bought (for example tab V on an account with tabs I-IV), always empty, and moves into them are silently refused - that is what stopped the v38.13.2 test ("tab V slot 25 is unchanged"). A regular tab now only counts as open when it holds at least one item, in Setup and in Sort now. A newly bought tab: put one item in it, then Scan.
+- **Empty, then fill, tab by tab.** Tab I is emptied first (every item not already in its final slot goes to its own final place in a later tab if that is free, else to bags 1-4, else to a later tab), then filled from the sorted list, pulling items from any tab or bag. Then tab II, and so on. If there is not enough room to empty a whole tab, the leftover items are moved aside one at a time as their slots are filled, so one free slot is still enough.
+- Materials from bags 1-4 now go to the Materials page last, after storage is done.
+
+## v38.13.3-bridge: faster Empty Tab (AMG)
+
+- Tools > Empty Tab no longer waits an extra ~0.6 s after every item (and ~0.3 s between stack top-ups). Moves are paced only by the shared move gate: 0.3 s apart, 0.6 s once the game answers slowly, with the same confirm, wait-longer and one re-send as Sort now. Roughly 2-3x faster.
+
+## v38.13.2-bridge: Sort now re-sorts the whole storage (AMG)
+
+- Sort now reads every item in all storage tabs, puts them in one ordered list, then fills tab I from slot 1, then tab II, and so on until done. Items already in the right place are not moved. An item in the way is parked in a free slot further on (or straight in its own final place when that is free), so it needs at least one free slot in storage or in bags 1-4.
+- Each tab gets the types ticked on it, in checklist order, then the Order setting (By type / By rarity / By model ID). Types not ticked on any tab go into tabs with nothing ticked, then into any room left, in checklist order. With nothing ticked anywhere, all storage is one sorted list from tab I onwards. A tab that is too small passes the rest to the next tab.
+- Ticked bags: items whose type is ticked on a tab are pulled into storage while there is room; other items stay in the bags. Materials in bags 1-4 still go to their Material storage slots first. Merge stacks merges partial stacks in storage first.
+- Stop sort and carry-on work as in v38.13.1: a second Sort now skips everything already in place.
+
+## v38.13.1-bridge: Storage Sort fixes and improvements (AMG)
+
+- **No more stopping on one slow move.** Moves are at least 0.3 s apart (was 0.1 s). A move that has not shown up after 3 s gets 3 more seconds; if it then arrives, the run carries on at 0.6 s per move. If neither slot changed at all, the bot waits 2 s and sends that one move once more; a second failure stops the run. Material storage moves are unchanged (a full material slot is still skipped after 3 s).
+- **Errors only, with the reason.** No per-move lines. A stop says what went wrong: disconnected, left the outpost, item still in its old slot, partly moved, put somewhere else, or a slot changed by hand. Full material slots are reported in one line. The "Deposit All Materials is not wired" line is gone. Empty Tab uses the same wording.
+- **Summary at the end:** `Done: 87 moved, 0 errors` (or how many materials stayed in bags / items had no room).
+- **Stop button.** While a sort runs, both Sort now buttons read *Stop sort*. Clicking it stops after the move in progress.
+- **Carry on after a stop.** Press Sort now again: it re-plans from the game, and panes already in order need no moves, so finished work is not redone.
+- **Mods grouped properly.** Identical runes, insignias, mods and inscriptions now sit side by side (sorted on their exact mod data, not just the model). Runes and insignias are told apart by the insignia's upgrade id; before, every rune outside a short Vigor/Vitae/etc. list was filed under Insignias.
+- **Order within a group:** By type (same items together), By rarity (gold first, then same items together), By model ID. *By name* is removed because item names cannot be read; saved layouts that used it fall back to By type.
+
 ## Batch 1: core loops and crash fixes
 
 - **FanFlagHeroes default order** (C1)
@@ -738,6 +830,18 @@ AMG approved making *Keep components* perfect-only too. Details: `ANALYSIS.md` Â
 - **Why:** AMG asked to transfer all Masterloot settings into the new loot page without re-ticking anything.
 - **Benefit:** You can Load `Masterloot.json` and run with those ticks; Store items protection still wins over Sell / Extract / Salvage where paths overlap.
 - **Verified:** `test_masterloot` (every mappable original true leaf is ticked; imported file loads through the real loader and matches loading the original; 174 new rune leaves unticked; Salvage still 0). Tick-preservation of the other four loot configs unchanged (`test_v36`). Farm run scripts unchanged. AC, full suite, clip scan.
+
+## v38.13-bridge: QoL Tools, Runes/Insignia -> Gold, BotHub ReVamPed title, About build line (AMG)
+
+- **What** (approved mockup `tools/out/mockups/bridge_tools_qol_mockup.png`):
+  - Tools tab: the first group is now **QoL Tools**. Buttons renamed **Ectoplasm -> Max Gold Storage** (was Convert Ectos to Gold) and **All Gold -> Lockpicks** (was Convert Gold to Lockpicks); both behave exactly as before (same functions). Each button has a tooltip.
+  - New button **Runes/Insignia -> Gold** (`ConvertRunesToGold()` in `src/utilities/EctoToGold.au3`). It sells **every** loose rune and insignia in bags 1-4, with no keep / Store items rule and no price cap (AMG's decision). Items are identified by item type 8 plus one of the 78 distinct rune/insignia model IDs already declared in `lib/Utils-Items_Modstructs.au3`, so weapon mods and inscriptions (also type 8) are never sold. Sales are strictly one at a time: quote -> sell -> confirm the item left its slot -> next. Before a sale would take carried gold over 100,000 it deposits to storage (as the ecto tool does) and stops when storage holds 1,000,000. Three failures in a row stop it.
+  - Finding the Rune Trader: the NPC found earlier on the same map, else the nearest NPC within 1,250 if it quotes a rune (only a Rune Trader does), else it travels to Eye of the North (Rune Trader Staci Magicalsen) and tries the NPCs nearest the outpost's traders one by one until one quotes. No coordinates are guessed: a quote is the proof. Nothing is sold while searching.
+  - Clearer help texts: QoL Tools line, the manual extract note, a new "Attach first" line in Other tools, Empty storage tab and Sorting Inventory. No text is cut off (clip scan).
+  - Window title is **BotHub ReVamPed** (`BotHub ReVamPed [v38.13-bridge]`, and `BotHub ReVamPed - <character> [...]` once attached).
+  - About tab: title **BotHub ReVamPed**, plus a Build section with the version and "BotHub ReVamPed has been in development since August 24, 2026." (`$ABOUT_PRODUCT_NAME` / `$ABOUT_WORK_STARTED` in `lib/BotsHub-GUI.au3`). The rest of the About text is unchanged.
+- **Why:** AMG's requests (Tools tab annotations, window name, About tab).
+- **Verified:** AC (0 errors, same 34 warnings); full suite plus new `test_v3813` (identification, strictly sequential sales, everything sold, inscriptions and other items untouched, nearest-NPC use without travel, Eye of the North travel and search, 100k deposit, storage-full stop, 3-failure stop); clip scan still only the 4 known Bag 1-4 checkboxes; Tools and About screenshots. Tasca.au3, Pongmei.au3, ChestFarmCommon.au3 and Masterloot.json byte-identical.
 
 ## v38.12-bridge: GWBridge build, clean public slate, tidier top-right cluster (AMG)
 

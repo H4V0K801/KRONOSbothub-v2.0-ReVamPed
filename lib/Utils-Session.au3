@@ -168,6 +168,8 @@ Func SessionSummary()
 	; v24: stuck watchdog recoveries (only shown when there were any)
 	If IsDeclared('stuck_wd_recoveries') And Eval('stuck_wd_recoveries') > 0 Then $text &= ', stuck recoveries ' & Eval('stuck_wd_recoveries')
 	$text &= ', log: ' & $log_counts[$LVL_WARNING] & ' warnings, ' & $log_counts[$LVL_ERROR] & ' errors'
+	; v38.14: how often an Adlib command was held back by the command queue guard (GWA2_Assembly.au3)
+	If IsDeclared('gwa2_queue_collisions') And Eval('gwa2_queue_collisions') > 0 Then $text &= ', ' & Eval('gwa2_queue_collisions') & ' timer command(s) cut in while another command was being written'
 	Return $text
 EndFunc
 
@@ -184,7 +186,7 @@ EndFunc
 
 ;~ One-time environment line at start-up: makes user-submitted logs self-describing
 Func LogStartupDiagnostics($hubVersion, $runMode)
-	Info('BotsHub ' & $hubVersion & ' (v10-improved) | AutoIt ' & @AutoItVersion & ($runMode == '' ? '' : ' | mode ' & $runMode) & _
+	Info('BotsHub ' & $hubVersion & ' | AutoIt ' & @AutoItVersion & ($runMode == '' ? '' : ' | mode ' & $runMode) & _
 		' | ' & @OSVersion & ' ' & @OSArch & ' | admin ' & (IsAdmin() ? 'yes' : 'NO') & ' | ' & @ScriptDir)
 	If Not IsAdmin() Then Warn('Not running as administrator: attaching to Guild Wars will fail')
 	Debug('Log file: ' & GetLogFilePath())

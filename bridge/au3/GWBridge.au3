@@ -455,6 +455,9 @@ Func Bridge_GetNearbyAgentArray($type = 0)
 	Local $cur = $g_GWB_CoreSlot
 	Local $n = DllStructGetData($g_GWB_tCore, 'agent_count')
 	If $n <= 0 Then Return $empty
+	; Never copy past the agents area of the slot, whatever the snapshot says (the seq check below catches torn frames,
+	; but only after the copy)
+	If $n > $GWB_MAX_AGENTS Then $n = $GWB_MAX_AGENTS
 	Local $buf = DllStructCreate('byte[' & ($n * $GWB_AGENT_STRIDE) & ']')
 	DllCall($g_GWB_k32, 'none', 'RtlMoveMemory', 'struct*', $buf, 'ptr', $g_GWB_pSlot[$cur] + $GWB_SLOT_OFF_AGENTS, 'ulong_ptr', $n * $GWB_AGENT_STRIDE)
 	If DllStructGetData($g_GWB_tSeq[$cur], 1) <> $g_GWB_CoreSeq Then

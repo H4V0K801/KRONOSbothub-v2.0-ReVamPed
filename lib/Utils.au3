@@ -82,6 +82,12 @@ Func MoveTo($X, $Y, $precision = 100, $doWhileRunning = Null)
 			Warn('MoveTo(' & Round($X) & ', ' & Round($Y) & ') timed out after ' & Round($moveTimeout / 1000) & 's')
 			Return False
 		EndIf
+		; v38.14: the stuck watchdog tripped or a travel failed - stop so the run ends (the main thread maps back). The short
+		; sleep keeps farm loops that only block inside MoveTo from spinning while they wind down.
+		If RunMustEnd() Then
+			Sleep(250)
+			Return False
+		EndIf
 		If $doWhileRunning <> Null Then $doWhileRunning()
 		Move($X, $Y)
 		PingSleep(100)
@@ -179,6 +185,8 @@ Func DistrictTravel($mapID, $district = 'Random EU')
 			MoveMap($mapID, $districtAndRegion[1], 0, $districtAndRegion[0])
 			Local $ready = WaitMapLoading($mapID, 20000)
 			RandomSleep(2000)
+			; v38.14: a successful map change clears an earlier failed travel (see $run_travel_failed)
+			If $ready And GetMapID() == $mapID Then $run_travel_failed = False
 			Return $ready
 	EndSwitch
 	Return False
@@ -194,12 +202,24 @@ Func RandomDistrictTravel($mapID, $fromDistrict = 0, $toDistrict = 6)
 	MoveMap($mapID, $region[$random], 0, $language[$random])
 	Local $ready = WaitMapLoading($mapID, 20000)
 	RandomSleep(2000)
+	; v38.14: a successful map change clears an earlier failed travel (see $run_travel_failed)
+	If $ready And GetMapID() == $mapID Then $run_travel_failed = False
 	Return $ready
 EndFunc
 
 
 ;~ v30: SUCCESS only once the outpost is fully loaded (WaitMapReady); FAIL on no access or a load that never completes
 Func TravelToOutpost($outpostID, $district = 'Random')
+	; v38.14: every result also sets $run_travel_failed (failure) or clears it (success), so the many callers that ignore
+	; the return value still end the run on a failed travel (see RunMustEnd in Utils-Agents.au3)
+	Local $result = TravelToOutpostOnce($outpostID, $district)
+	$run_travel_failed = ($result <> $SUCCESS)
+	Return $result
+EndFunc
+
+
+;~ One travel attempt (the v30 TravelToOutpost body)
+Func TravelToOutpostOnce($outpostID, $district)
 	Local $outpostName = $MAP_NAMES_FROM_IDS[$outpostID]
 	If GetMapID() == $outpostID Then
 		; already there (or the map ID switched while the load is still in progress): make sure it finished loading
@@ -250,6 +270,8 @@ Func ResignAndReturnToOutpost($outpostID, $ignoreMapID = False)
 	; v30: wait for the OUTPOST to be fully loaded (with $ignoreMapID the explorable has the same ID, so the type matters)
 	Local $ready = WaitMapReady($outpostID, $ID_OUTPOST, 20000, 1000)
 	If Not $ready Then Warn($outpostName & ' did not finish loading (' & $map_ready_last_reason & ')')
+	; v38.14: back in the outpost clears an earlier failed travel (see $run_travel_failed)
+	If $ready And GetMapID() == $outpostID Then $run_travel_failed = False
 	Return ($ready And GetMapID() == $outpostID) ? $SUCCESS : $FAIL
 EndFunc
 
@@ -545,6 +567,9 @@ EndFunc
 
 
 #Region Find and open Chests
+;~ Max distance between player and chest after OpenChest for the chest to count as opened (GoToSignpostSafely stops at 250)
+Global Const $CHEST_OPENED_MAX_DISTANCE = 300
+
 ;~ Scans for chests and return the first one found around the player or the given coordinates
 ;~ If flagged is set to true, it will return previously found chests
 ;~ If $chest_Gadget_ID parameter is provided then functions will scan only for chests with the same GadgetID as provided
@@ -573,15 +598,14 @@ EndFunc
 
 ;~ Find chests in the given range (earshot by default)
 Func FindChest($range = $RANGE_EARSHOT)
-
 	Local $gadgetID
 	Local $agents = GetAgentArray($ID_AGENT_TYPE_STATIC)
-	Local $chest
-	Local $chestCount = 0
+	; Player position read once, not once per static agent
+	Local $me = GetMyAgent()
 	For $agent In $agents
 		$gadgetID = DllStructGetData($agent, 'GadgetID')
 		If $MAP_CHESTS_IDS[$gadgetID] == Null Then ContinueLoop
-		If GetDistance(GetMyAgent(), $agent) > $range Then ContinueLoop
+		If GetDistance($me, $agent) > $range Then ContinueLoop
 
 		If $chests_map[DllStructGetData($agent, 'ID')] <> 2 Then
 			Return $agent
@@ -592,18 +616,22 @@ EndFunc
 
 
 ;~ Find and open chests in the given range (earshot by default)
+;~ Returns the number of chests opened (0 if none), so callers can add it to their per-run count.
+;~ Callers that only test the result (If FindAndOpenChests() ...) keep working: 0 is False, >0 is True.
 Func FindAndOpenChests($range = $RANGE_EARSHOT, $survivalFunction = Null, $blockedFunction = Null)
 	If FindInInventory($ID_LOCKPICK)[0] == 0 Then
 		WarnOnce('No lockpicks available to open chests')
-		Return Null
+		Return 0
 	EndIf
 	Local $gadgetID
 	Local $agents = GetAgentArray($ID_AGENT_TYPE_STATIC)
-	Local $openedChest = False
+	Local $openedChests = 0
+	; Player position read once and refreshed after each chest (the player moves), not once per static agent
+	Local $me = GetMyAgent()
 	For $agent In $agents
 		$gadgetID = DllStructGetData($agent, 'GadgetID')
 		If $MAP_CHESTS_IDS[$gadgetID] == Null Then ContinueLoop
-		If GetDistance(GetMyAgent(), $agent) > $range Then ContinueLoop
+		If GetDistance($me, $agent) > $range Then ContinueLoop
 
 		If $chests_map[DllStructGetData($agent, 'ID')] <> 2 Then
 			; Optional 'Log chest spawns' setting (stored but previously never used)
@@ -618,19 +646,28 @@ Func FindAndOpenChests($range = $RANGE_EARSHOT, $survivalFunction = Null, $block
 			;GoToSignpost($agent)
 			;Final solution, caution, chest is considered as signpost by game client
 			GoToSignpostSafely($agent, $survivalFunction, $blockedFunction)
-			If IsPlayerDead() Then Return
+			If IsPlayerDead() Then Return $openedChests
 			RandomSleep(200)
 			If $survivalFunction <> Null Then $survivalFunction()
 			OpenChest()
 			RandomSleep(1000)
-			If IsPlayerDead() Then Return
+			If IsPlayerDead() Then Return $openedChests
 			If $survivalFunction <> Null Then $survivalFunction()
-			$chests_map[DllStructGetData($agent, 'ID')] = 2
+			$me = GetMyAgent()
+			; Only mark the chest as opened (2) if we actually got to it - if the walk was blocked the chest stays 'seen' (1)
+			; and a later FindAndOpenChests call can retry it instead of skipping it for the rest of the run
+			If GetDistance($me, $agent) <= $CHEST_OPENED_MAX_DISTANCE Then
+				$chests_map[DllStructGetData($agent, 'ID')] = 2
+				$openedChests += 1
+			Else
+				$chests_map[DllStructGetData($agent, 'ID')] = 1
+				Warn('Could not reach chest (gadget ' & $gadgetID & ') - it will be retried')
+			EndIf
 			PickUpItems()
-			$openedChest = True
+			$me = GetMyAgent()
 		EndIf
 	Next
-	Return $openedChest
+	Return $openedChests
 EndFunc
 
 
@@ -657,7 +694,9 @@ Func GoToSignpostSafely($signpost, $survivalFunction = Null, $blockedFunction = 
 	Local $x = DllStructGetData($signpost, 'X')
 	Local $y = DllStructGetData($signpost, 'Y')
 	Local $blocked = 0
-	While IsPlayerAlive() And GetDistance($me, $signpost) > 250 And $blocked < 15
+	; Wall-clock safety cap: the blocked counter only grows while standing still, so circling/rubberbanding never ended the loop
+	Local $walkTimer = TimerInit()
+	While IsPlayerAlive() And GetDistance($me, $signpost) > 250 And $blocked < 15 And TimerDiff($walkTimer) < 60000
 		If $survivalFunction <> Null Then $survivalFunction()
 		Move($x, $y)
 		PingSleep(100)
@@ -675,16 +714,11 @@ EndFunc
 
 
 #Region Advanced actions
-;~ Detect if player is rubberbanding
-Func IsPlayerRubberBanding()
-EndFunc
-
-
 ;~ Check if bot got stuck by checking if max duration for bot has elapsed. Default max duration is 60 minutes = 3600000 milliseconds
 ;~ If run lasts longer than max duration time then bot must have gotten stuck and fail is returned to restart run
 Func CheckStuck($stuckLocation, $maxFarmDuration = 3600000)
-	; v24: the stuck watchdog already mapped back - end the run
-	If $stuck_watchdog_tripped Then Return $FAIL
+	; v24: the stuck watchdog tripped (v38.14: or a travel failed) - end the run
+	If RunMustEnd() Then Return $FAIL
 	If TimerDiff($run_timer) > $maxFarmDuration Then
 		Error('Bot appears to be stuck at: ' & $stuckLocation & '. Restarting run.')
 		Return $FAIL
@@ -966,24 +1000,6 @@ Func GetCastTimeModifier($effects, $usedSkill)
 EndFunc
 
 
-;~ UseSkillEx version without requiring informations about the skill - but with more RPM calls
-Func UseSkillExNew($skillSlot, $target = Null, $timeout = 5000)
-	If IsPlayerDead() Or Not IsRecharged($skillSlot) Then Return False
-
-	Local $skill = GetSkillByID(GetSkillbarSkillID($skillSlot))
-	Local $energy = StringReplace(StringReplace(StringReplace(StringMid(DllStructGetData($skill, 'Unknown4'), 6, 1), 'C', '25'), 'B', '15'), 'A', '10')
-	If GetEnergy() < $energy Then Return False
-
-	UseSkill($skillSlot, $target)
-	Local $castTimer = TimerInit()
-	While IsCasting(GetMyAgent()) Or IsRecharged($skillSlot) Or DllStructGetData(GetSkillbar(), 'Casting') == 1
-		PingSleep(50)
-		If TimerDiff($castTimer) > $timeout Then Return False
-	WEnd
-	Return True
-EndFunc
-
-
 ;~ UseSkillEx version more risky for weird skills with no recast or such - but with less RPM calls
 Func UseSkillEx($skillSlot, $target = Null)
 	If IsPlayerDead() Or Not IsRecharged($skillSlot) Then Return False
@@ -1247,6 +1263,11 @@ Func MoveAggroAndKill($x, $y, $log = '', $options = $default_move_aggro_kill_opt
 			Warn('MoveAggroAndKill to (' & $x & ', ' & $y & ') timed out, continuing')
 			ExitLoop
 		EndIf
+		; v38.14: the stuck watchdog tripped or a travel failed - fail the leg so the run ends (the main thread maps back)
+		If RunMustEnd() Then
+			Sleep(250)
+			Return $FAIL
+		EndIf
 
 		; Trigger fight function if a foe comes close enough
 		$target = GetNearestEnemyToAgent($me)
@@ -1383,6 +1404,12 @@ Func KillFoesInArea($options = $default_move_aggro_kill_options)
 	Local $killTimer = TimerInit()
 	While $foesCount > 0
 		If TimerDiff($killTimer) > $fightTimeout Then ExitLoop
+		; v38.14: the stuck watchdog tripped or a travel failed - stop fighting so the run ends (the main thread maps back)
+		If RunMustEnd() Then
+			If $flagHeroes Then CancelAllHeroes()
+			Sleep(250)
+			Return $FAIL
+		EndIf
 		If $priorityTargeting Then $target = GetHighestPriorityFoe($me, $fightRange)
 		If Not $priorityTargeting Or $target == Null Then $target = GetNearestEnemyToAgent($me)
 		If IsPlayerAlive() And $target <> Null And DllStructGetData($target, 'ID') <> 0 And Not GetIsDead($target) And GetDistance($me, $target) < $fightRange Then
@@ -1390,6 +1417,9 @@ Func KillFoesInArea($options = $default_move_aggro_kill_options)
 			PingSleep(100)
 			If $callTarget Then CallTargetOnce($target)
 			$killMethod($target, $options)
+		Else
+			; Foes counted in range but no valid target this tick: do not spin at 100% CPU until $fightTimeout
+			Sleep(100)
 		EndIf
 
 		If $lootInCombat And IsPlayerAlive() Then PickUpItems(Null, DefaultShouldPickItem, $fightRange)
@@ -1590,7 +1620,8 @@ EndFunc
 
 Func IsPantheonBonusWeek()
 	; Known start of a Pantheon Bonus week (Mon 15:00 UTC)
-	Global Const $PANTHEON_ANCHOR_UTC = '2026/08/03 15:00:00'
+	; Was 'Global Const' inside the function: the 2nd call crashed with 'Can not redeclare a constant' (verified under AutoIt)
+	Local Const $PANTHEON_ANCHOR_UTC = '2026/08/03 15:00:00'
 	Return IsWithinRecurringWeek($PANTHEON_ANCHOR_UTC)
 EndFunc
 
@@ -1609,9 +1640,9 @@ EndFunc
 ;~ True if now falls within the 1-week slot starting at $anchorStartUTC, recurring every 9 weeks.
 ;~ $anchorStartUTC must be formatted 'YYYY/MM/DD HH:MM:SS' and can be any past OR future occurrence of the event start.
 Func IsWithinRecurringWeek($anchorStartUTC)
-	Global $SECONDS_PER_WEEK = 7 * 24 * 60 * 60
+	Local $SECONDS_PER_WEEK = 7 * 24 * 60 * 60
 	; 9 bonus weeks in rotation
-	Global $ROTATION_PERIOD_SECONDS = 9 * $SECONDS_PER_WEEK
+	Local $ROTATION_PERIOD_SECONDS = 9 * $SECONDS_PER_WEEK
 
 	Return IsWithinRecurringPeriod($anchorStartUTC, $ROTATION_PERIOD_SECONDS, $SECONDS_PER_WEEK)
 EndFunc
@@ -2073,10 +2104,13 @@ EndFunc
 ;~ v38.9 (helper, not used by any bot yet): Enqueue, then wait until the game thread has taken the command from its queue
 ;~ slot (MainProc zeroes the slot's first dword when it dequeues it). True = taken within $timeout ms; False = still queued
 ;~ (or the slot could not be read). "Taken" is not "accepted by the server": in the loading state MainProc drops it.
-;~ Enqueue itself is unchanged; this only reads the slot it wrote.
+;~ v38.14: the slot is reserved through the queue guard (QueueReserveSlot/QueueReleaseSlot), then only read back.
 Func EnqueueAndWaitConsumed($ptr, $size, $timeout = 250)
-	Local $slot = 256 * $queue_counter + $queue_base_address
-	Enqueue($ptr, $size)
+	; v38.14: reserve through the queue guard so the slot read below is the one written
+	Local $slot = QueueReserveSlot()
+	If $slot == 0 Then Return False
+	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', GetProcessHandle(), 'int', $slot, 'ptr', $ptr, 'int', $size, 'int', 0)
+	QueueReleaseSlot()
 	Local $timer = TimerInit()
 	While True
 		Local $first = ReadDword(GetProcessHandle(), $slot)
@@ -2875,7 +2909,9 @@ EndFunc
 
 
 ;~ Add additional key-value mappings to the given map, keys and values taken from the given arrays
-Func AddToMapFromArrays($map, $keys, $values)
+; ByRef is required: AutoIt maps are copied when passed ByVal (verified under AutoIt), so without it this function
+; changed only its local copy and CreateMobsPriorityMap() returned an empty priority map
+Func AddToMapFromArrays(ByRef $map, $keys, $values)
 	For $i = 0 To UBound($keys) - 1
 		$map[$keys[$i]] = $values[$i]
 	Next
@@ -2891,41 +2927,6 @@ Func CloneMap($original)
 EndFunc
 
 
-;~ Find common longest substring in two strings
-Func LongestCommonSubstringOfTwoStrings($string1, $string2)
-	Local $longestCommonSubstrings[0]
-	Local $string1characters = StringSplit($string1, '')
-	Local $string2characters = StringSplit($string2, '')
-	; deleting first element of string arrays (which has the count of characters in AutoIT) to have string arrays indexed from 0
-	_ArrayDelete($string1characters, 0)
-	_ArrayDelete($string2characters, 0)
-	Local $longestCommonSubstringSize = 0
-	Local $array[UBound($string1characters) + 1][UBound($string2characters) + 1]
-	FillArray($array, 0)
-
-	For $i = 1 To UBound($string1characters)
-		For $j = 1 To UBound($string2characters)
-			If ($string1characters[$i-1] == $string2characters[$j-1]) Then
-				$array[$i][$j] = $array[$i-1][$j-1] + 1
-				If $array[$i][$j] > $longestCommonSubstringSize Then
-					$longestCommonSubstringSize = $array[$i][$j]
-					; resetting to empty array
-					Local $longestCommonSubstrings[0]
-					_ArrayAdd($longestCommonSubstrings, StringMid($string1, $i - $longestCommonSubstringSize + 1, $longestCommonSubstringSize))
-				ElseIf $array[$i][$j] = $longestCommonSubstringSize Then
-					_ArrayAdd($longestCommonSubstrings, StringMid($string1, $i - $longestCommonSubstringSize + 1, $longestCommonSubstringSize))
-				EndIf
-			Else
-				$array[$i][$j] = 0
-			EndIf
-		Next
-	Next
-
-	; return first string from the array of longest substrings (there might be more than 1 with the same maximal size)
-	Return $longestCommonSubstrings[0]
-EndFunc
-
-
 ;~ Find common longest substring in array of strings, indexed from 0
 Func LongestCommonSubstring($strings)
 	Local $longestCommonSubstring = ''
@@ -2935,10 +2936,16 @@ Func LongestCommonSubstring($strings)
 	If $firstStringLength = 0 Then
 		Return ''
 	Else
-		For $i = 0 To $firstStringLength - 1
-			For $j = 0 To $firstStringLength - $i
-				If $j > StringLen($longestCommonSubstring) And IsSubstring(StringMid($strings[0], $i, $j), $strings) Then
+		; StringMid is 1-based ($i = 0 gave empty strings) and the longest candidate from $i has length len - $i + 1.
+		; Modstructs are hex strings: only byte-aligned candidates (odd 1-based start, even length) are meaningful,
+		; a nibble-shifted pattern can match across two unrelated bytes. Strings of odd length keep the old 1-char steps.
+		Local $step = Mod($firstStringLength, 2) == 0 ? 2 : 1
+		For $i = 1 To $firstStringLength Step $step
+			For $j = $firstStringLength - $i + 1 To $step Step -$step
+				If $j <= StringLen($longestCommonSubstring) Then ExitLoop
+				If IsSubstring(StringMid($strings[0], $i, $j), $strings) Then
 					$longestCommonSubstring = StringMid($strings[0], $i, $j)
+					ExitLoop
 				EndIf
 			Next
 		Next
@@ -2949,7 +2956,7 @@ EndFunc
 
 ;~ Returns True if find substring is in every string in the array of strings
 Func IsSubstring($find, $strings)
-	If UBound($strings) < 1 And StringLen($find) < 1 Then
+	If UBound($strings) < 1 Or StringLen($find) < 1 Then
 		Return False
 	EndIf
 	For $string In $strings
@@ -3043,10 +3050,15 @@ EndFunc
 
 ;~ Allows the user to run a function by hand in a call fun(arg1, arg2, [...])
 Func DynamicExecution($functionCall)
+	; v38.14: never in the middle of a farm run (the GUI event would interleave with the farm's own game commands)
+	If $runtime_status == 'RUNNING' Or $runtime_status == 'WILL_PAUSE' Then
+		Warn('Manual Mode: pause the farm first - a command typed here would run in the middle of the farm')
+		Return
+	EndIf
 	Local $openParenthesisPosition = StringInStr($functionCall, '(')
-	Local $functionName = StringLeft($functionCall, $openParenthesisPosition - 1)
-	If $functionName == '' Then
-		Info('Call to nothing ?!')
+	Local $functionName = StringStripWS(StringLeft($functionCall, $openParenthesisPosition - 1), 3)
+	If $openParenthesisPosition == 0 Or $functionName == '' Then
+		Warn('Manual Mode: nothing to run - syntax is fun(arg1, arg2, ...)')
 		Return
 	EndIf
 	Info('Call to ' & $functionName)
@@ -3056,6 +3068,10 @@ Func DynamicExecution($functionCall)
 	Local $arguments[] = ['CallArgArray']
 	_ArrayConcatenate($arguments, $functionArguments)
 	Call($functionName, $arguments)
+	; v38.14: Call() reports an unknown function or a wrong argument count with @error 0xDEAD / @extended 0xBEEF
+	If @error = 0xDEAD And @extended = 0xBEEF Then
+		Error('Manual Mode: no function "' & $functionName & '" taking ' & UBound($functionArguments) & ' argument(s) - nothing was run')
+	EndIf
 EndFunc
 
 

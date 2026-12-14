@@ -225,7 +225,7 @@ Func TheTempleOfWar()
 	MoveAggroAndKill(2500, -300, '3')
 	MoveAggroAndKill(1850, -150, '4')
 
-	While Not IsQuestReward($ID_QUEST_THE_ETERNAL_FORGEMASTER)
+	While Not IsQuestReward($ID_QUEST_THE_ETERNAL_FORGEMASTER) And Not RunMustEnd()
 		Info('The Eternal Forgemaster quest is not finished yet')
 		Sleep(1000)
 		If Not IsPlayerOrPartyAlive() Then Return $FAIL
@@ -464,7 +464,7 @@ Func ForestOfTheWailingLord()
 	CommandHero(7, -19900, 13600)
 
 	Local $questLoopCount = 0
-	While Not IsQuestReward($ID_QUEST_THE_WAILING_LORD)
+	While Not IsQuestReward($ID_QUEST_THE_WAILING_LORD) And Not RunMustEnd()
 		; Pull Skeletal Mobs
 		If $questLoopCount < 2 Then
 			MoveTo(-21000, 14600)

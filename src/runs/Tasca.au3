@@ -167,7 +167,8 @@ Func SetupPlayerTascaChestFarm()
 EndFunc
 
 Func SetupTeamTascaChestFarm()
-	If IsTeamAutoSetup() Then Return True
+	; Was 'Return True': True == 1 == $FAIL, so with automatic team setup the caller treated setup as failed
+	If IsTeamAutoSetup() Then Return $SUCCESS
 
 	Info('Setting up team according to default settings')
 	RandomSleep(500)
@@ -370,9 +371,15 @@ Func TascaOpenChestsAtWaypoint($waypointIndex)
 		RandomSleep(1000)
 		If IsPlayerDead() Then Return $opened
 		ChestDefendFunction(0, 0)
-		$chests_map[$chestID] = 2
+		; Only count/mark the chest as opened if we actually reached it (the walk can give up when blocked).
+		; Each chest is still attempted only once per run ($tasca_chest_attempts), as before.
+		If GetDistance(GetMyAgent(), $chest) <= $CHEST_OPENED_MAX_DISTANCE Then
+			$chests_map[$chestID] = 2
+			$opened += 1
+		Else
+			Warn('Could not reach chest ' & $chestID & ' - not counted as opened')
+		EndIf
 		PickUpItems()
-		$opened += 1
 
 		$chest = TascaFindChestForWaypoint($waypointIndex)
 	WEnd
@@ -385,43 +392,32 @@ Func TascaDefendFunctionForChests()
 EndFunc
 
 Func RandomAlcohol()
-	If GetInventoryItemCount($ID_HUNTERS_ALE) > 0 Then
-		UseConsumable($ID_HUNTERS_ALE, True)
-	ElseIf GetInventoryItemCount($ID_FLASK_OF_FIREWATER) > 0 Then
-		UseConsumable($ID_FLASK_OF_FIREWATER, True)
-	ElseIf GetInventoryItemCount($ID_DWARVEN_ALE) > 0 Then
-		UseConsumable($ID_DWARVEN_ALE, True)
-	ElseIf GetInventoryItemCount($ID_WITCHS_BREW) > 0 Then
-		UseConsumable($ID_WITCHS_BREW, True)
-	ElseIf GetInventoryItemCount($ID_SPIKED_EGGNOG) > 0 Then
-		UseConsumable($ID_SPIKED_EGGNOG, True)
-	ElseIf GetInventoryItemCount($ID_VIAL_OF_ABSINTHE) > 0 Then
-		UseConsumable($ID_VIAL_OF_ABSINTHE, True)
-	ElseIf GetInventoryItemCount($ID_EGGNOG) > 0 Then
-		UseConsumable($ID_EGGNOG, True)
-	ElseIf GetInventoryItemCount($ID_BOTTLE_OF_RICE_WINE) > 0 Then
-		UseConsumable($ID_BOTTLE_OF_RICE_WINE, True)
-	ElseIf GetInventoryItemCount($ID_ZEHTUKAS_JUG) > 0 Then
-		UseConsumable($ID_ZEHTUKAS_JUG, True)
-	ElseIf GetInventoryItemCount($ID_BOTTLE_OF_JUNIBERRY_GIN) > 0 Then
-		UseConsumable($ID_BOTTLE_OF_JUNIBERRY_GIN, True)
-	ElseIf GetInventoryItemCount($ID_BOTTLE_OF_VABBIAN_WINE) > 0 Then
-		UseConsumable($ID_BOTTLE_OF_VABBIAN_WINE, True)
-	ElseIf GetInventoryItemCount($ID_SHAMROCK_ALE) > 0 Then
-		UseConsumable($ID_SHAMROCK_ALE, True)
-	ElseIf GetInventoryItemCount($ID_AGED_DWARVEN_ALE) > 0 Then
-		UseConsumable($ID_AGED_DWARVEN_ALE, True)
-	ElseIf GetInventoryItemCount($ID_HARD_APPLE_CIDER) > 0 Then
-		UseConsumable($ID_HARD_APPLE_CIDER, True)
-	ElseIf GetInventoryItemCount($ID_BOTTLE_OF_GROG) > 0 Then
-		UseConsumable($ID_BOTTLE_OF_GROG, True)
-	ElseIf GetInventoryItemCount($ID_AGED_HUNTERS_ALE) > 0 Then
-		UseConsumable($ID_AGED_HUNTERS_ALE, True)
-	ElseIf GetInventoryItemCount($ID_KEG_OF_AGED_HUNTERS_ALE) > 0 Then
-		UseConsumable($ID_KEG_OF_AGED_HUNTERS_ALE, True)
-	ElseIf GetInventoryItemCount($ID_KRYTAN_BRANDY) > 0 Then
-		UseConsumable($ID_KRYTAN_BRANDY, True)
-	ElseIf GetInventoryItemCount($ID_BATTLE_ISLE_ICED_TEA) > 0 Then
-		UseConsumable($ID_BATTLE_ISLE_ICED_TEA, True)
-	EndIf
+	; One inventory pass instead of up to 19 full inventory scans - same priority order as before
+	Local Static $alcohols[] = [ _
+		$ID_HUNTERS_ALE, _
+		$ID_FLASK_OF_FIREWATER, _
+		$ID_DWARVEN_ALE, _
+		$ID_WITCHS_BREW, _
+		$ID_SPIKED_EGGNOG, _
+		$ID_VIAL_OF_ABSINTHE, _
+		$ID_EGGNOG, _
+		$ID_BOTTLE_OF_RICE_WINE, _
+		$ID_ZEHTUKAS_JUG, _
+		$ID_BOTTLE_OF_JUNIBERRY_GIN, _
+		$ID_BOTTLE_OF_VABBIAN_WINE, _
+		$ID_SHAMROCK_ALE, _
+		$ID_AGED_DWARVEN_ALE, _
+		$ID_HARD_APPLE_CIDER, _
+		$ID_BOTTLE_OF_GROG, _
+		$ID_AGED_HUNTERS_ALE, _
+		$ID_KEG_OF_AGED_HUNTERS_ALE, _
+		$ID_KRYTAN_BRANDY, _
+		$ID_BATTLE_ISLE_ICED_TEA]
+	Local $counts = CountTheseItems($alcohols, $bags_count)
+	For $i = 0 To UBound($alcohols) - 1
+		If $counts[$i] > 0 Then
+			UseConsumable($alcohols[$i], True)
+			Return
+		EndIf
+	Next
 EndFunc

@@ -41,9 +41,8 @@ Func TunnelsOfTheForsakenFarm()
 	If Not $tunnels_of_the_forsaken_farm_setup Then SetupTunnelsOfTheForsakenFarm()
 
 	If RunToTunnels() == $FAIL Then Return $FAIL
-	AdlibRegister('TrackPartyStatus', 10000)
+	; v38.14: wipe tracking is registered by TunnelsOfTheForsakenFarmLoop itself (the second register/unregister here was redundant)
 	Local $result = TunnelsOfTheForsakenFarmLoop()
-	AdlibUnregister('TrackPartyStatus')
 	RobustTravelToOutpost($ID_PIKEN_SQUARE, $district_name)
 	Return $result
 EndFunc

@@ -130,10 +130,11 @@ Func Move($X, $Y)
 	; GWBridge (opt-in, phase B)
 	If $g_GWB_HookCommands And Not $g_GWB_Bypass Then Return Bridge_Move($X, $Y)
 	If GetAgentExists(GetMyID()) Then
-		DllStructSetData($MOVE_STRUCT, 2, $X)
-		DllStructSetData($MOVE_STRUCT, 3, $Y)
-		Enqueue($MOVE_STRUCT_PTR, 16)
-		Return True
+		; v38.14: fresh struct per call (Adlibs move too, see the queue guard in GWA2_Assembly.au3)
+		Local $command = NewCommandStruct($MOVE_STRUCT_TEMPLATE, $MOVE_STRUCT)
+		DllStructSetData($command, 2, $X)
+		DllStructSetData($command, 3, $Y)
+		Return Enqueue(DllStructGetPtr($command), 16)
 	Else
 		Return False
 	EndIf
@@ -231,11 +232,13 @@ Func UseSkill($skillSlot, $target = Null, $callTarget = False)
 	If $g_GWB_HookCommands And Not $g_GWB_Bypass Then Return Bridge_UseSkill($skillSlot, $target, $callTarget)
 	Local $myID = GetMyID()
 	Local $targetID = ($target == Null) ? $myID : DllStructGetData($target, 'ID')
-	DllStructSetData($USE_SKILL_STRUCT, 2, $myID)
-	DllStructSetData($USE_SKILL_STRUCT, 3, $skillSlot - 1)
-	DllStructSetData($USE_SKILL_STRUCT, 4, $targetID)
-	DllStructSetData($USE_SKILL_STRUCT, 5, $callTarget)
-	Enqueue($USE_SKILL_STRUCT_PTR, 20)
+	; v38.14: fresh struct per call, so an Adlib cast (e.g. "I Am Unstoppable!") can't swap the slot of a main-thread cast
+	Local $command = NewCommandStruct($USE_SKILL_STRUCT_TEMPLATE, $USE_SKILL_STRUCT)
+	DllStructSetData($command, 2, $myID)
+	DllStructSetData($command, 3, $skillSlot - 1)
+	DllStructSetData($command, 4, $targetID)
+	DllStructSetData($command, 5, $callTarget)
+	Enqueue(DllStructGetPtr($command), 20)
 EndFunc
 
 
@@ -243,10 +246,11 @@ EndFunc
 ;~ If no target is provided then skill is used on hero who uses the skill
 Func UseHeroSkill($heroIndex, $skillSlot, $target = Null)
 	Local $targetID = ($target == Null) ? GetHeroID($heroIndex) : DllStructGetData($target, 'ID')
-	DllStructSetData($USE_HERO_SKILL_STRUCT, 2, GetHeroID($heroIndex))
-	DllStructSetData($USE_HERO_SKILL_STRUCT, 3, $targetID)
-	DllStructSetData($USE_HERO_SKILL_STRUCT, 4, $skillSlot - 1)
-	Enqueue($USE_HERO_SKILL_STRUCT_PTR, 16)
+	Local $command = NewCommandStruct($USE_HERO_SKILL_STRUCT_TEMPLATE, $USE_HERO_SKILL_STRUCT)
+	DllStructSetData($command, 2, GetHeroID($heroIndex))
+	DllStructSetData($command, 3, $targetID)
+	DllStructSetData($command, 4, $skillSlot - 1)
+	Enqueue(DllStructGetPtr($command), 16)
 EndFunc
 
 
@@ -980,8 +984,9 @@ EndFunc
 Func ChangeTarget($agent)
 	; GWBridge (opt-in, phase B)
 	If $g_GWB_HookCommands And Not $g_GWB_Bypass Then Return Bridge_ChangeTarget($agent)
-	DllStructSetData($CHANGE_TARGET_STRUCT, 2, DllStructGetData($agent, 'ID'))
-	Enqueue($CHANGE_TARGET_STRUCT_PTR, 8)
+	Local $command = NewCommandStruct($CHANGE_TARGET_STRUCT_TEMPLATE, $CHANGE_TARGET_STRUCT)
+	DllStructSetData($command, 2, DllStructGetData($agent, 'ID'))
+	Enqueue(DllStructGetPtr($command), 8)
 EndFunc
 
 
@@ -2817,8 +2822,9 @@ EndFunc
 ;~ channel: 2=GWCA1, 3=All, 6=Emote, 7=Warning, 9=Guild, 11=Group
 Func WriteChat($message, $sender = '[Bhub]', $channel = 3)
 	Local $processHandle = GetProcessHandle()
-	Local $address = 256 * $queue_counter + $queue_base_address
-	$queue_counter = Mod($queue_counter + 1, $queue_size)
+	; v38.14: slot reserved through the queue guard
+	Local $address = QueueReserveSlot()
+	If $address == 0 Then Return False
 
 	If StringLen($message) > 100 Then $message = StringLeft($message, 100)
 	; Slot: 256 bytes, struct: 20 bytes → 118 wchars available (incl null).
@@ -2853,6 +2859,8 @@ Func WriteChat($message, $sender = '[Bhub]', $channel = 3)
 	DllStructSetData($s, 4, $msgGWAddr)		; GW1-side pointer to encoded message
 	DllStructSetData($s, 5, $channel)
 	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', $processHandle, 'int', $address, 'ptr', DllStructGetPtr($s), 'int', DllStructGetSize($s), 'int', 0)
+	QueueReleaseSlot()
+	Return True
 EndFunc
 
 
@@ -2872,14 +2880,19 @@ EndFunc
 ;~ Send a message to chat.
 Func SendChat($message, $channel = '/')
 	Local $processHandle = GetProcessHandle()
-	Local $address = 256 * $queue_counter + $queue_base_address
-	$queue_counter = Mod($queue_counter + 1, $queue_size)
+	; v38.14: slot reserved through the queue guard (CombatStuckResync sends /stuck from an Adlib)
+	Local $address = QueueReserveSlot()
+	If $address == 0 Then Return False
+	; v38.14: the rest of a long message is kept before cutting (the old check ran after the cut, so it never sent the rest)
+	Local $rest = StringTrimLeft($message, 120)
 	If StringLen($message) > 120 Then $message = StringLeft($message, 120)
 
 	MemoryWrite($processHandle, $address + 12, $channel & $message, 'wchar[122]')
 	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', $processHandle, 'int', $address, 'ptr', $SEND_CHAT_STRUCT_PTR, 'int', 8, 'int', 0)
+	QueueReleaseSlot()
 
-	If StringLen($message) > 120 Then SendChat(StringTrimLeft($message, 120), $channel)
+	If $rest <> '' Then SendChat($rest, $channel)
+	Return True
 EndFunc
 
 

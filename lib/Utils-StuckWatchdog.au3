@@ -20,13 +20,15 @@
 ;     sort, pick-ups all change it; a step retrying the same item without effect does not)
 ; While a map is loading the clock is held (a load is a transition, never 'stuck').
 ;
-; When it trips: logs why, sets $stuck_watchdog_tripped (IsRunFailed / CheckStuck then fail the run for farms that poll
-; them) and maps back at once from inside the Adlib - travel to the last outpost seen (the farm's town; Eye of the North if
-; none was seen yet), or a district change when already there - so loops that never poll anything end too. When the farm
-; function returns, StuckWatchdogAfterRun() counts the run as FAILED (never PAUSE), makes sure the character is in an
-; outpost and resets EVERY farm setup flag (ResetAllFarmSetupsAfterStuck) so the next run sets up from scratch like a first
-; run. Stats, session counters, CSV, configs and the Items panel are kept. If the farm still does not return, it trips again
-; after another timeout.
+; When it trips: logs why and sets $stuck_watchdog_tripped. v38.14: it no longer travels from inside the Adlib on the first
+; trip (an Adlib runs between any two statements of the main script, so a travel there could land in the middle of another
+; command and freeze the main thread for the whole load). Instead the run ends on the main thread: IsRunFailed, CheckStuck,
+; MoveTo, MoveAggroAndKill and KillFoesInArea all stop on the flag, the farm returns, and StuckWatchdogAfterRun() maps back
+; (travel to the last outpost seen - the farm's town, Eye of the North if none was seen yet - or a district change when
+; already there), counts the run as FAILED (never PAUSE) and resets EVERY farm setup flag (ResetAllFarmSetupsAfterStuck) so
+; the next run sets up from scratch like a first run. Stats, session counters, CSV, configs and the Items panel are kept.
+; Last resort: if the farm still has not returned one more timeout later (a loop that polls none of the above), the Adlib
+; maps back itself, as it always did before v38.14.
 ;
 ; Not watched (they legitimately idle): Follower, Monk Bonder, EleMonk UW Bonder, OmniFarm, Manual Mode, Tests, TestSuite.
 ; v30: the Storage utility (a town pass on its own) is watched now, like the town pass of every farm.
@@ -53,6 +55,8 @@ Global $stuck_wd_xp = -1
 ; v30: last inventory signature ('' = none yet / unreadable)
 Global $stuck_wd_inv_sig = ''
 Global $stuck_wd_trips_this_run = 0
+; v38.14: True once this run's map back was done (by the last-resort Adlib or by StuckWatchdogAfterRun)
+Global $stuck_wd_mapped_back = False
 Global $stuck_wd_recoveries = 0
 ; last outpost seen (kept across runs): where 'map back' goes
 Global $stuck_wd_last_outpost = 0
@@ -72,6 +76,7 @@ EndFunc
 Func StuckWatchdogStart($farmName)
 	$stuck_watchdog_tripped = False
 	$stuck_wd_trips_this_run = 0
+	$stuck_wd_mapped_back = False
 	$stuck_wd_farm = $farmName
 	$stuck_wd_active = False
 	If Not StuckWatchdogWatches($farmName) Then Return False
@@ -110,6 +115,8 @@ EndFunc
 ;~ Adlib: one sample; trips and maps back when there was no progress for the timeout
 Func StuckWatchdogTick()
 	If Not $stuck_wd_active Then Return
+	; v38.14: never sample (or map back) while the main thread is writing a game command; the next tick is 5 s later
+	If GameCommandsBusy() Then Return
 	If StuckWatchdogSampleNow() Then StuckWatchdogTrip()
 EndFunc
 
@@ -124,7 +131,7 @@ Func StuckWatchdogSampleNow()
 		$x = DllStructGetData($me, 'X')
 		$y = DllStructGetData($me, 'Y')
 		$xp = GetExperience()
-		$invSig = StuckWatchdogInventorySignature()
+		$invSig = StuckWatchdogInventorySignature($mapType == $ID_OUTPOST)
 	Else
 		$mapType = $ID_LOADING
 	EndIf
@@ -137,8 +144,10 @@ EndFunc
 
 ;~ v30: one string that changes whenever the inventory/storage changes (gold, item counts per bag and Xunlai tab, and for
 ;~ the bags the sums of item ID x slot, quantity, value - kit uses - and interaction flags - identified). Read-only.
-Func StuckWatchdogInventorySignature()
-	Local $sig = GetGoldCharacter() & '/' & GetGoldStorage()
+;~ v38.14: storage gold and the 14 Xunlai tabs are read only in an outpost ($withStorage). Xunlai storage can't change in an
+;~ explorable, so reading 14 bags every 5 s there only cost memory reads.
+Func StuckWatchdogInventorySignature($withStorage = True)
+	Local $sig = GetGoldCharacter() & '/' & ($withStorage ? GetGoldStorage() : '-')
 	Local $idSlots = 0, $quantity = 0, $value = 0, $interaction = 0
 	For $bagIndex = 1 To $bags_count
 		Local $bag = GetBag($bagIndex)
@@ -153,9 +162,11 @@ Func StuckWatchdogInventorySignature()
 			$interaction += BitAND(DllStructGetData($item, 'Interaction'), 0x1)
 		Next
 	Next
-	For $bagIndex = 8 To 21
-		$sig &= '/' & DllStructGetData(GetBag($bagIndex), 'ItemsCount')
-	Next
+	If $withStorage Then
+		For $bagIndex = 8 To 21
+			$sig &= '/' & DllStructGetData(GetBag($bagIndex), 'ItemsCount')
+		Next
+	EndIf
 	Return $sig & '|' & $idSlots & '|' & $quantity & '|' & $value & '|' & $interaction
 EndFunc
 
@@ -212,23 +223,30 @@ Func StuckWatchdogTarget()
 EndFunc
 
 
-;~ Trip: log, flag the run, map back now
+;~ Trip: log and flag the run. v38.14: the first trip leaves the map back to the main thread (StuckWatchdogAfterRun);
+;~ only a later trip in the same run (the farm ignored the flag for another full timeout) maps back from the Adlib.
 Func StuckWatchdogTrip()
 	$stuck_watchdog_tripped = True
 	$stuck_wd_trips_this_run += 1
 	Local $minutes = Round($STUCK_WATCHDOG_TIMEOUT_MS / 60000)
 	Local $target = StuckWatchdogTarget()
 	Local $targetName = $MAP_NAMES_FROM_IDS[$target]
-	Error('[Stuck] No progress for ' & $minutes & ' min (same map, moved less than ' & $STUCK_WATCHDOG_MOVE_RANGE _
-		& ', no XP gained, no inventory change, no new log line) in ' & $stuck_wd_farm & ' - mapping back to ' & $targetName _
-		& ' and restarting the farm setup (stats kept)' & ($stuck_wd_trips_this_run > 1 ? ', attempt ' & $stuck_wd_trips_this_run : ''))
-	StuckWatchdogMapBack($target)
+	If $stuck_wd_trips_this_run == 1 Then
+		Error('[Stuck] No progress for ' & $minutes & ' min (same map, moved less than ' & $STUCK_WATCHDOG_MOVE_RANGE _
+			& ', no XP gained, no inventory change, no new log line) in ' & $stuck_wd_farm & ' - ending the run, then mapping back to ' _
+			& $targetName & ' and restarting the farm setup (stats kept)')
+	Else
+		Error('[Stuck] The run did not end ' & $minutes & ' min after the stuck trip in ' & $stuck_wd_farm & ' - mapping back to ' _
+			& $targetName & ' now, attempt ' & $stuck_wd_trips_this_run)
+		StuckWatchdogMapBack($target)
+	EndIf
 	StuckWatchdogResetWindow(TimerDiff($stuck_wd_clock))
 EndFunc
 
 
 ;~ Travel to the outpost; when already there, change district so the stuck dialog/NPC/state is dropped by a map load
 Func StuckWatchdogMapBack($target)
+	$stuck_wd_mapped_back = True
 	If GetMapID() == $target And GetMapType() == $ID_OUTPOST Then
 		Info('[Stuck] Already in ' & $MAP_NAMES_FROM_IDS[$target] & ' - changing district to reload the map')
 		RandomDistrictTravel($target, 0, 6)
@@ -248,6 +266,11 @@ Func StuckWatchdogAfterRun($result)
 	If Not $stuck_watchdog_tripped Then Return $result
 	$stuck_watchdog_tripped = False
 	$stuck_wd_recoveries += 1
+	If Not $stuck_wd_mapped_back Then
+		; v38.14: the map back of the first trip happens here, on the main thread (district change when already there)
+		StuckWatchdogMapBack(StuckWatchdogTarget())
+	EndIf
+	; Still not in an outpost (the map back failed, or the last-resort one landed elsewhere): one more travel
 	If GetMapType() <> $ID_OUTPOST Then
 		If $stuck_wd_farm == 'Tasca' Then
 			TascaWatchdogRecover(StuckWatchdogTarget())

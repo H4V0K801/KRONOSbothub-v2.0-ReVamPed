@@ -144,16 +144,23 @@ Global Const $WORLD_STRUCT = SafeDllStructCreate( _
 Global Const $INVITE_GUILD_STRUCT = SafeDllStructCreate('ptr commandPacketSendPtr;dword ID;dword header;dword counter;wchar name[32];dword type')
 Global Const $INVITE_GUILD_STRUCT_PTR = DllStructGetPtr($INVITE_GUILD_STRUCT)
 
-Global Const $USE_SKILL_STRUCT = SafeDllStructCreate('ptr useSkillCommandPtr;dword skillSlot;dword targetID;dword callTarget;bool')
+; v38.14: templates kept as constants so commands that Adlibs also send can build a fresh struct per call
+Global Const $USE_SKILL_STRUCT_TEMPLATE = 'ptr useSkillCommandPtr;dword skillSlot;dword targetID;dword callTarget;bool'
+Global Const $MOVE_STRUCT_TEMPLATE = 'ptr commandMovePtr;float X;float Y;dword'
+Global Const $CHANGE_TARGET_STRUCT_TEMPLATE = 'ptr commandChangeTargetPtr;dword targetID'
+Global Const $PACKET_STRUCT_TEMPLATE = 'ptr commandPackSendPtr;dword;dword;dword;dword characterName;dword;dword;dword;dword;dword;dword;dword;dword'
+Global Const $ACTION_STRUCT_TEMPLATE = 'ptr commandActionPtr;dword action;dword flag;dword type'
+Global Const $USE_HERO_SKILL_STRUCT_TEMPLATE = 'ptr;dword;dword;dword'
+Global Const $USE_SKILL_STRUCT = SafeDllStructCreate($USE_SKILL_STRUCT_TEMPLATE)
 Global Const $USE_SKILL_STRUCT_PTR = DllStructGetPtr($USE_SKILL_STRUCT)
 
-Global Const $MOVE_STRUCT = SafeDllStructCreate('ptr commandMovePtr;float X;float Y;dword')
+Global Const $MOVE_STRUCT = SafeDllStructCreate($MOVE_STRUCT_TEMPLATE)
 Global Const $MOVE_STRUCT_PTR = DllStructGetPtr($MOVE_STRUCT)
 
-Global Const $CHANGE_TARGET_STRUCT = SafeDllStructCreate('ptr commandChangeTargetPtr;dword targetID')
+Global Const $CHANGE_TARGET_STRUCT = SafeDllStructCreate($CHANGE_TARGET_STRUCT_TEMPLATE)
 Global Const $CHANGE_TARGET_STRUCT_PTR = DllStructGetPtr($CHANGE_TARGET_STRUCT)
 
-Global Const $PACKET_STRUCT = SafeDllStructCreate('ptr commandPackSendPtr;dword;dword;dword;dword characterName;dword;dword;dword;dword;dword;dword;dword;dword')
+Global Const $PACKET_STRUCT = SafeDllStructCreate($PACKET_STRUCT_TEMPLATE)
 Global Const $PACKET_STRUCT_PTR = DllStructGetPtr($PACKET_STRUCT)
 
 Global Const $WRITE_CHAT_STRUCT = SafeDllStructCreate('ptr commandWriteChatPtr')
@@ -162,13 +169,13 @@ Global Const $WRITE_CHAT_STRUCT_PTR = DllStructGetPtr($WRITE_CHAT_STRUCT)
 Global Const $SELL_ITEM_STRUCT = SafeDllStructCreate('ptr commandSellItemPtr;dword totalSoldValue;dword itemID;dword ScanBuyItemBase')
 Global Const $SELL_ITEM_STRUCT_PTR = DllStructGetPtr($SELL_ITEM_STRUCT)
 
-Global Const $ACTION_STRUCT = SafeDllStructCreate('ptr commandActionPtr;dword action;dword flag;dword type')
+Global Const $ACTION_STRUCT = SafeDllStructCreate($ACTION_STRUCT_TEMPLATE)
 Global Const $ACTION_STRUCT_PTR = DllStructGetPtr($ACTION_STRUCT)
 
 Global Const $TOGGLE_LANGUAGE_STRUCT = SafeDllStructCreate('ptr commandToggleLanguagePtr;dword')
 Global Const $TOGGLE_LANGUAGE_STRUCT_PTR = DllStructGetPtr($TOGGLE_LANGUAGE_STRUCT)
 
-Global Const $USE_HERO_SKILL_STRUCT = SafeDllStructCreate('ptr;dword;dword;dword')
+Global Const $USE_HERO_SKILL_STRUCT = SafeDllStructCreate($USE_HERO_SKILL_STRUCT_TEMPLATE)
 Global Const $USE_HERO_SKILL_STRUCT_PTR = DllStructGetPtr($USE_HERO_SKILL_STRUCT)
 
 Global Const $BUY_ITEM_STRUCT = SafeDllStructCreate('ptr;dword;dword;dword;dword')
@@ -1298,52 +1305,103 @@ EndFunc
 
 
 #Region Other Functions
-;~ Internal use only.
+; v38.14 command queue guard, v38.14.2 rework. AutoIt runs Adlibs between any two statements of the main script, and
+; several Adlibs send game commands (knockdown guard, low-health escapes, /stuck resync, Heroic Refrain, healing units).
+;   1. A queue slot is taken (address read + counter moved, back to back) before anything is written to it. An Adlib that
+;      fires while the main thread is still writing its slot simply takes the next slot and sends its command at once:
+;      the game runs the main thread's command first, then the Adlib's. v38.14 dropped the Adlib's command instead (and
+;      Adlibs skipped their tick), which held back casts that are meant to cut in (AMG: Tasca success rate dropped).
+;      Such overlaps are only counted for the session summary.
+;   2. The commands Adlibs use (SendPacket, PerformAction, Move, UseSkill, UseHeroSkill, ChangeTarget) fill a fresh
+;      struct per call instead of one shared global struct, so an Adlib can no longer overwrite half-filled fields of a
+;      main-thread command.
+Global $gwa2_queue_depth = 0
+Global $gwa2_queue_collisions = 0
+
+
+;~ True while a queue slot is taken but not written yet (only the stuck watchdog checks it, before mapping back)
+Func GameCommandsBusy()
+	Return $gwa2_queue_depth > 0
+EndFunc
+
+
+;~ How often an Adlib sent a command while the main thread was writing one (logged in the session summary)
+Func GameQueueCollisions()
+	Return $gwa2_queue_collisions
+EndFunc
+
+
+;~ Internal use only. Takes the next command queue slot and returns its address. Never refuses: an Adlib that interrupted
+;~ the main thread mid-write gets the following slot, and the game runs both commands in order.
+Func QueueReserveSlot()
+	Local $address = 256 * $queue_counter + $queue_base_address
+	$queue_counter = Mod($queue_counter + 1, $queue_size)
+	If $gwa2_queue_depth > 0 Then $gwa2_queue_collisions += 1
+	$gwa2_queue_depth += 1
+	Return $address
+EndFunc
+
+
+;~ Internal use only. Ends the reservation started by QueueReserveSlot, once the slot is fully written.
+Func QueueReleaseSlot()
+	If $gwa2_queue_depth > 0 Then $gwa2_queue_depth -= 1
+EndFunc
+
+
+;~ Internal use only. The game reads the queue in order and waits on an empty slot, so reserving before writing is safe.
 Func SafeEnqueue($ptr, $size)
 	If Not IsMemoryWritable(GetProcessHandle(), 256 * $queue_counter + $queue_base_address, $size) Then
 		Return False
 	EndIf
-	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', GetProcessHandle(), 'int', 256 * $queue_counter + $queue_base_address, 'ptr', $ptr, 'int', $size, 'int', 0)
-	$queue_counter = Mod($queue_counter + 1, $queue_size)
-	Return True
+	Return Enqueue($ptr, $size)
 EndFunc
 
 
 ;~ Internal use only.
 Func Enqueue($ptr, $size)
-	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', GetProcessHandle(), 'int', 256 * $queue_counter + $queue_base_address, 'ptr', $ptr, 'int', $size, 'int', 0)
-	$queue_counter = Mod($queue_counter + 1, $queue_size)
+	Local $address = QueueReserveSlot()
+	If $address == 0 Then Return False
+	SafeDllCall13($kernel_handle, 'int', 'WriteProcessMemory', 'int', GetProcessHandle(), 'int', $address, 'ptr', $ptr, 'int', $size, 'int', 0)
+	QueueReleaseSlot()
 	Return True
+EndFunc
+
+
+;~ Internal use only. A fresh copy of a command struct with the command pointer (field 1) already set.
+Func NewCommandStruct($template, $sharedStruct)
+	Local $command = DllStructCreate($template)
+	DllStructSetData($command, 1, DllStructGetData($sharedStruct, 1))
+	Return $command
 EndFunc
 
 
 ;~ Internal use only.
 Func SendPacket($size, $header, $param1 = 0, $param2 = 0, $param3 = 0, $param4 = 0, $param5 = 0, $param6 = 0, $param7 = 0, $param8 = 0, $param9 = 0, $param10 = 0)
-	DllStructSetData($PACKET_STRUCT, 2, $size)
-	DllStructSetData($PACKET_STRUCT, 3, $header)
-	DllStructSetData($PACKET_STRUCT, 4, $param1)
-	DllStructSetData($PACKET_STRUCT, 5, $param2)
-	DllStructSetData($PACKET_STRUCT, 6, $param3)
-	DllStructSetData($PACKET_STRUCT, 7, $param4)
-	DllStructSetData($PACKET_STRUCT, 8, $param5)
-	DllStructSetData($PACKET_STRUCT, 9, $param6)
-	DllStructSetData($PACKET_STRUCT, 10, $param7)
-	DllStructSetData($PACKET_STRUCT, 11, $param8)
-	DllStructSetData($PACKET_STRUCT, 12, $param9)
-	DllStructSetData($PACKET_STRUCT, 13, $param10)
-	Enqueue($PACKET_STRUCT_PTR, 52)
-	Return True
+	Local $packet = NewCommandStruct($PACKET_STRUCT_TEMPLATE, $PACKET_STRUCT)
+	DllStructSetData($packet, 2, $size)
+	DllStructSetData($packet, 3, $header)
+	DllStructSetData($packet, 4, $param1)
+	DllStructSetData($packet, 5, $param2)
+	DllStructSetData($packet, 6, $param3)
+	DllStructSetData($packet, 7, $param4)
+	DllStructSetData($packet, 8, $param5)
+	DllStructSetData($packet, 9, $param6)
+	DllStructSetData($packet, 10, $param7)
+	DllStructSetData($packet, 11, $param8)
+	DllStructSetData($packet, 12, $param9)
+	DllStructSetData($packet, 13, $param10)
+	Return Enqueue(DllStructGetPtr($packet), 52)
 EndFunc
 
 
 ;~ Internal use only.
 Func PerformAction($action, $flag = $CONTROL_TYPE_ACTIVATE, $type = 0)
 	If GetAgentExists(GetMyID()) Then
-		DllStructSetData($ACTION_STRUCT, 2, $action)
-		DllStructSetData($ACTION_STRUCT, 3, $flag)
-		DllStructSetData($ACTION_STRUCT, 4, $type)
-		Enqueue($ACTION_STRUCT_PTR, 16)
-		Return True
+		Local $command = NewCommandStruct($ACTION_STRUCT_TEMPLATE, $ACTION_STRUCT)
+		DllStructSetData($command, 2, $action)
+		DllStructSetData($command, 3, $flag)
+		DllStructSetData($command, 4, $type)
+		Return Enqueue(DllStructGetPtr($command), 16)
 	EndIf
 	Return False
 EndFunc
