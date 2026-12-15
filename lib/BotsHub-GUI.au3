@@ -115,6 +115,8 @@ Global $gui_botshub, $gui_tabs_parent, $gui_tab_main, $gui_tab_runoptions, $gui_
 Global $gui_tab_tools, $gui_tab_follower, $gui_tab_titles, $gui_tab_about, $gui_label_status, $gui_label_attachstatus, $gui_label_q8count
 Global $gui_button_ectotogold, $gui_button_goldtolockpicks, $gui_button_extractupgrades, $gui_button_attach, $gui_button_resetstats, $gui_label_extractupgrades
 Global $gui_button_toolsopenstorage, $gui_button_runestogold
+; v38.17: Team tab 'Load Team Now' button (standalone team setup, no farm needed)
+Global $gui_button_loadteamnow
 Global $gui_combo_emptytab, $gui_button_emptytab, $gui_label_emptytab, $gui_button_storagesetup, $gui_button_sortnow_tools
 Global $gui_checkbox_extractupgrades, $gui_checkbox_logchests, $gui_checkbox_autoattach, $gui_checkbox_returnondeath
 Global $gui_checkbox_follower_permasf, $gui_checkbox_follower_openchests, $gui_checkbox_follower_leadertarget
@@ -397,6 +399,14 @@ Func CreateBotsHubGUI()
 		'- correct behaviour (passive/aggressive)' & @CRLF & _
 		'If party size is 4 or 6, last heroes just will not be added to party.', 40, 70)
 	$gui_checkbox_automaticteamsetup = GUICtrlCreateCheckbox('Setup team automatically using team options section', 31, 140)
+	; v38.17: 'Load Team Now' - leave party, add the heroes below and load the ticked builds right now, without starting a farm.
+	; Same pattern as the Tools tab buttons (refused while a farm runs, attaches to the selected character first).
+	$gui_button_loadteamnow = GUICtrlCreateButton('Load Team Now', 440, 137, 175, 24)
+	ThemeSetButton($gui_button_loadteamnow, $THEME_BTN_PRIMARY)
+	GUICtrlSetTip($gui_button_loadteamnow, 'Sets up your party now, without starting a farm: leaves the party, adds the heroes selected below and loads the' & @CRLF _
+		& 'ticked builds (player + heroes), using the values currently shown on this tab.' & @CRLF _
+		& 'Works whether or not "Setup team automatically" is ticked. Only in an outpost / guild hall (not in an explorable area).' & @CRLF _
+		& 'Refused while a farm is running (press Pause and wait). Attaches to the selected character if needed.')
 	$gui_teammemberlabel = GUICtrlCreateLabel('Team member', 147, 170, 100, 20)
 	$gui_teammemberbuildlabel = GUICtrlCreateLabel('Team member build', 438, 170, 120, 20)
 	$gui_checkbox_load_build_all = GUICtrlCreateCheckbox('Load all builds:', 254, 167)
@@ -451,6 +461,7 @@ Func CreateBotsHubGUI()
 	GUICtrlSetData($gui_combo_hero_7, $AVAILABLE_HEROES, 'Razah')
 
 	GUICtrlSetOnEvent($gui_checkbox_automaticteamsetup, 'GuiTeamTabButtonHandler')
+	GUICtrlSetOnEvent($gui_button_loadteamnow, 'GuiTeamTabButtonHandler')
 	GUICtrlSetOnEvent($gui_combo_hero_1, 'GuiTeamTabButtonHandler')
 	GUICtrlSetOnEvent($gui_combo_hero_2, 'GuiTeamTabButtonHandler')
 	GUICtrlSetOnEvent($gui_combo_hero_3, 'GuiTeamTabButtonHandler')
@@ -1040,6 +1051,9 @@ Func GuiTeamTabButtonHandler()
 			Local $autoTeamSetup = GUICtrlRead($gui_checkbox_automaticteamsetup) == $GUI_CHECKED
 			$run_options_cache['team.automatic_team_setup'] = $autoTeamSetup
 			UpdateTeamComboboxes($autoTeamSetup)
+		; v38.17: standalone team setup (BotsHub.au3 LoadTeamNow), no farm needed
+		Case $gui_button_loadteamnow
+			LoadTeamNow()
 		; Saving the chosen heroes, in cache
 		Case $gui_combo_hero_1
 			$run_options_cache['team.hero_1'] = GUICtrlRead($gui_combo_hero_1)
@@ -1346,11 +1360,34 @@ EndFunc
 
 ;~ Update team comboboxes
 Func UpdateTeamComboboxes($autoTeamSetup)
-	If $autoTeamSetup Then
-		EnableTeamComboboxes()
-	Else
+	; v38.17: the hero / build controls also feed 'Load Team Now', which works with 'Setup team automatically' unticked,
+	; so they are no longer greyed out when it is unticked. They are still locked while a farm is running.
+	If $runtime_status == 'RUNNING' Or $runtime_status == 'WILL_PAUSE' Then
 		DisableTeamComboboxes()
+	Else
+		EnableTeamComboboxes()
 	EndIf
+EndFunc
+
+
+;~ v38.17: copies what the Team tab shows (heroes, build ticks, build templates) into $run_options_cache. The OnEvent handler
+;~ only updates the cache when a control fires an event (an Input may not fire until Enter / focus loss), so 'Load Team Now'
+;~ re-reads the controls to apply exactly what is on screen. 'team.automatic_team_setup' is left alone on purpose.
+Func SyncTeamOptionsFromGui()
+	Local $heroCombos[8] = [0, $gui_combo_hero_1, $gui_combo_hero_2, $gui_combo_hero_3, $gui_combo_hero_4, $gui_combo_hero_5, $gui_combo_hero_6, $gui_combo_hero_7]
+	Local $buildChecks[8] = [$gui_checkbox_load_build_player, $gui_checkbox_load_build_hero_1, $gui_checkbox_load_build_hero_2, $gui_checkbox_load_build_hero_3, _
+		$gui_checkbox_load_build_hero_4, $gui_checkbox_load_build_hero_5, $gui_checkbox_load_build_hero_6, $gui_checkbox_load_build_hero_7]
+	Local $buildInputs[8] = [$gui_input_build_player, $gui_input_build_hero_1, $gui_input_build_hero_2, $gui_input_build_hero_3, _
+		$gui_input_build_hero_4, $gui_input_build_hero_5, $gui_input_build_hero_6, $gui_input_build_hero_7]
+	$run_options_cache['team.load_all_builds'] = GUICtrlRead($gui_checkbox_load_build_all) == $GUI_CHECKED
+	; index 0 = player, 1..7 = heroes
+	$run_options_cache['team.load_player_build'] = GUICtrlRead($buildChecks[0]) == $GUI_CHECKED
+	$run_options_cache['team.player_build'] = StringStripWS(GUICtrlRead($buildInputs[0]), 3)
+	For $i = 1 To 7
+		$run_options_cache['team.hero_' & $i] = GUICtrlRead($heroCombos[$i])
+		$run_options_cache['team.load_hero_' & $i & '_build'] = GUICtrlRead($buildChecks[$i]) == $GUI_CHECKED
+		$run_options_cache['team.hero_' & $i & '_build'] = StringStripWS(GUICtrlRead($buildInputs[$i]), 3)
+	Next
 EndFunc
 
 
@@ -1427,6 +1464,7 @@ Func EnableGUIComboboxes()
 	GUICtrlSetState($gui_combo_farmchoice, $GUI_ENABLE)
 	GUICtrlSetState($gui_combo_configchoice, $GUI_ENABLE)
 	EnableTeamComboboxes()
+	GUICtrlSetState($gui_button_loadteamnow, $GUI_ENABLE)
 EndFunc
 
 
@@ -1436,6 +1474,7 @@ Func DisableGUIComboboxes()
 	GUICtrlSetState($gui_combo_farmchoice, $GUI_DISABLE)
 	GUICtrlSetState($gui_combo_configchoice, $GUI_DISABLE)
 	DisableTeamComboboxes()
+	GUICtrlSetState($gui_button_loadteamnow, $GUI_DISABLE)
 EndFunc
 
 

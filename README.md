@@ -137,7 +137,7 @@ Components ticks and a kit in your bags; it does not buy a kit and does not need
 | **Main** | Run statistics (*Informations*), the log console and the *Items (inventory + storage)* panel with Session and Total counts. |
 | **Setup** | Run options (loop, hard mode, district, consumables...), faction options, *Inventory management* (including *Salvage into materials* and *Extract selected components before selling*), other options and actions (*Open Storage*, *Disable Graphics*). |
 | **Build Info** | Skill bars and notes for the selected farm. |
-| **Team** | Heroes and optional hero/player build templates. No builds are pre-filled; paste your own template codes and tick *load*. |
+| **Team** | Heroes and optional hero/player build templates. No builds are pre-filled; paste your own template codes and tick *load*. **Load Team Now** sets up the party right away (outpost / guild hall, no farm running), without starting a farm. |
 | **Inventory** | The loot tree: Pick up items, Identify items, Extract Components, Store items, Salvage items, Sell items, Buy items. Buttons: Expand all, Reduce all, Load, Save, Apply changes. |
 | **Follower** | ⚠️ **Under construction.** Follows a party leader by exact character name (*Start Follower*), with leash and options. Everything works except **Bonder Mode**, which is not working yet: leave it on *None*. |
 | **Titles** | Reputation and consumable title progress, with *Eat all sweets*, *Drink all alcohol* and *Use all party items*. |

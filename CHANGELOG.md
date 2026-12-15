@@ -19,6 +19,19 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.17-bridge: Team tab 'Load Team Now' (standalone party setup)
+
+Builds on v38.16-bridge. New button on the Team tab, to the right of the "Setup team automatically" checkbox. It sets up the party now, without starting a farm, in the same way the Tools tab buttons run without one.
+
+- **What it does.** Leaves the party, adds the heroes selected in the Team tab and loads the ticked player / hero builds, using the values on screen (it re-reads the controls first, so a template typed just before the click is used). It works whether or not "Setup team automatically using team options section" is ticked; that checkbox only decides whether a farm does the same at its start.
+- **No duplicated logic.** `LoadTeamNow` (BotsHub.au3) calls `SetupPlayerUsingGlobalSettings` then `SetupTeamUsingGlobalSettings`, the two functions `GeneralFarmSetup` calls at the start of a farm. `SetupTeamUsingGlobalSettings` now returns the number of heroes added (the farms ignore the return value). New helper `SyncTeamOptionsFromGui` (lib/BotsHub-GUI.au3) copies the Team tab controls into `$run_options_cache`.
+- **Guards (each logs a [Team] warning and sends nothing).** A farm is running or about to pause; no character selected; the client cannot be attached or is closed; the character is loading; the character is in an explorable area (party changes only work in an outpost, town or guild hall, map type `$ID_OUTPOST`). If the selected character is not the attached one, it attaches first (same `Authentification` as Tools > Attach to Guild Wars, without the success pop-up).
+- **Log.** [Team] Load Team Now done: N hero(es) added, player build loaded. when finished.
+- **Team controls stay editable.** The hero combos, build ticks and templates used to be greyed out while the automatic checkbox was unticked, which would make the new button useless in that state. They are now editable unless a farm is running (the button is locked then too). Farm behaviour is unchanged: farms still only run the team setup when the checkbox is ticked.
+- Not tested in-game (no AutoIt where it was built); reviewed line by line. In outposts with a party size of 4 or 6 the last heroes simply are not added, as in the farms.
+
+---
+
 ## v38.16-bridge: Death's Charge only toward the objective, Heart of Shadow targets behind (chest runs)
 
 Builds on v38.15-bridge. Applies to the shared unblock / escape code (`lib/Utils-Agents.au3`, `lib/Utils.au3`) and to Tasca, Pongmei, Magmas and Boreal. The combat uses of Death's Charge in other farms (Vaettirs, Corsairs, Skrees, ...) are unchanged: there it is meant to jump into enemies.
