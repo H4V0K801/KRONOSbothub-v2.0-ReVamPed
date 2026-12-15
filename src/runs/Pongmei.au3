@@ -64,7 +64,8 @@ Func PongmeiChestFarm()
 		AdlibUnRegister("ChestKnockdownGuard")
 		Return $FAIL
 	EndIf
-	Local $result = PongmeiChestFarmLoop()
+	; v38.15: latch SUCCESS immediately before /resign if the route finished and the player is still alive
+	Local $result = ChestRunResultBeforeResign(PongmeiChestFarmLoop())
 
 	; === STOP Monitors ===
 	AdlibUnRegister("LowHealthMonitor")
@@ -73,6 +74,7 @@ Func PongmeiChestFarm()
 	AdlibUnRegister("ChestKnockdownGuard")
 
 	RobustResignAndReturnToOutpost($ID_BOREAS_SEABED)
+	; Do not re-check alive/dead after resign: a death while waiting to map back must not change a latched success
 	Return $result
 EndFunc
 
@@ -140,57 +142,75 @@ Func PongmeiChestFarmLoop()
 	Local $skipAmFah = ShouldSkipAmFah()
 
 	Info('Running to Spot #1/13')
-	ChestRunToward(22399, 1144)
-	ChestRunToward(20126, 1983)
-	ChestRunToward(17760, 266)
-	ChestRunToward(15405, -2025)
-	ChestRunToward(13314, -1374)
+	If ChestRunToward(22399, 1144) == $FAIL Then Return $FAIL
+	If ChestRunToward(20126, 1983) == $FAIL Then Return $FAIL
+	If ChestRunToward(17760, 266) == $FAIL Then Return $FAIL
+	If ChestRunToward(15405, -2025) == $FAIL Then Return $FAIL
+	If ChestRunToward(13314, -1374) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #2/13')
-	ChestRunToward(12947, 2289)
+	If ChestRunToward(12947, 2289) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #3/13')
-	ChestRunToward(11499, 4242)
+	If ChestRunToward(11499, 4242) == $FAIL Then Return $FAIL
 	; Am Fah Bridge
-	ChestRunToward(11839, 5966)
-	If Not $skipAmFah Then $openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If ChestRunToward(11839, 5966) == $FAIL Then Return $FAIL
+	If Not $skipAmFah Then
+		$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+		If IsPlayerDead() Then Return $FAIL
+	EndIf
 	Info('Running to Spot #4/13')
 	; Am Fah shits
-	ChestRunToward(11703, 8854)
-	ChestRunToward(8529, 10036)
-	If Not $skipAmFah Then $openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If ChestRunToward(11703, 8854) == $FAIL Then Return $FAIL
+	If ChestRunToward(8529, 10036) == $FAIL Then Return $FAIL
+	If Not $skipAmFah Then
+		$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+		If IsPlayerDead() Then Return $FAIL
+	EndIf
 	Info('Running to Spot #5/13')
-	ChestRunToward(5485, 11048)
-	ChestRunToward(1597, 7802)
+	If ChestRunToward(5485, 11048) == $FAIL Then Return $FAIL
+	If ChestRunToward(1597, 7802) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #6/13')
-	ChestRunToward(0, 5850)
-	ChestRunToward(-2223, 5916)
+	If ChestRunToward(0, 5850) == $FAIL Then Return $FAIL
+	If ChestRunToward(-2223, 5916) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #7/13')
-	ChestRunToward(-7113, 4543)
+	If ChestRunToward(-7113, 4543) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #8/13')
-	ChestRunToward(-9318, 1204)
+	If ChestRunToward(-9318, 1204) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #9/13')
 	; Echovald side
-	ChestRunToward(-12821, 2172)
+	If ChestRunToward(-12821, 2172) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #10/13')
-	ChestRunToward(-16938, 5153)
+	If ChestRunToward(-16938, 5153) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #11/13')
-	ChestRunToward(-17706, -1383)
+	If ChestRunToward(-17706, -1383) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #12/13')
-	ChestRunToward(-16347, -5139)
+	If ChestRunToward(-16347, -5139) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Running to Spot #13/13')
-	ChestRunToward(-13876, -5626)
+	If ChestRunToward(-13876, -5626) == $FAIL Then Return $FAIL
 	$openedChests += FindAndOpenChests($RANGE_COMPASS, SurviveWhileOpeningChests)
+	If IsPlayerDead() Then Return $FAIL
 	Info('Opened ' & $openedChests & ' chests.')
-	Return IsPlayerAlive() ? $SUCCESS : $FAIL
+	; v38.15: the route is done, even if no chest spawned. The wrapper latches success and /resigns if still alive.
+	Return $SUCCESS
 EndFunc
 
 ;~ Use defensive skills while opening chests (adapted to shared skills)
@@ -205,6 +225,8 @@ Func SurviveWhileOpeningChests()
 	If $distance < ($RANGE_SPELLCAST + 200) And ChestSkillReady($CHEST_SHADOWFORM) Then
 		Local $action = CastShadowFormPair($CHEST_DEADLY_PARADOX, $CHEST_SHADOWFORM, $CHEST_SHADOWFORM_MIN_ENERGY)
 		$sfCast = ($action == 'combo' Or $action == 'sf')
+		; v38.15: share the SF timer with ChestMaintainShadowForm (it kept the time of the previous cast)
+		If $sfCast Then $chest_timer_shadowform = TimerInit()
 	EndIf
 	If Not $sfCast And GetEnergy() >= 5 And ChestSkillReady($CHEST_FEIGNED_NEUTRALITY) And $distance < $RANGE_AREA Then
 		ChestUseEscapeSkill($CHEST_FEIGNED_NEUTRALITY)

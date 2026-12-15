@@ -2445,6 +2445,7 @@ Func PickUpItems($survivalFunction = Null, $shouldPickItem = DefaultShouldPickIt
 	Local $item
 	Local $agentID
 	Local $deadlock
+	Local $retryTimer
 	Local $agents = GetAgentArray($ID_AGENT_TYPE_ITEM)
 	Local $me = GetMyAgent()
 	Local $myID = DllStructGetData($me, 'ID')
@@ -2467,8 +2468,19 @@ Func PickUpItems($survivalFunction = Null, $shouldPickItem = DefaultShouldPickIt
 			EndIf
 			PickUpItem($item)
 			$deadlock = TimerInit()
+			$retryTimer = TimerInit()
 			While IsPLayerAlive() And GetAgentExists($agentID) And TimerDiff($deadlock) < 10000
 				PingSleep(100)
+				; v38.15: the walk to the item is cancelled by anything that stops the character (a skill cast by an Adlib
+				; - knockdown guard, low health escape - a knockdown, a '/stuck' resync) and nothing issued the pick-up
+				; again, so the bot stood still for the full 10 s per item after opening a chest. Standing still with the
+				; item still on the ground for 1 s: keep the survival function running and ask for the item again.
+				If TimerDiff($retryTimer) > 1000 And Not IsPlayerMoving() And GetAgentExists($agentID) Then
+					Debug('Pick-up interrupted - picking the item up again')
+					If $survivalFunction <> Null Then $survivalFunction()
+					PickUpItem($item)
+					$retryTimer = TimerInit()
+				EndIf
 			WEnd
 			; Picking up walks the player: measure the next items from where we are now, not from the start
 			$me = GetMyAgent()

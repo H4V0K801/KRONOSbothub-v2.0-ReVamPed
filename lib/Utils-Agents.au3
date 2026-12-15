@@ -23,7 +23,114 @@
 #include 'Utils-Console.au3'
 
 
+; v38.16: direction rules for the shadow steps of the chest runs (see GetForwardFoeForDeathsCharge / GetBehindTargetForHeartOfShadow)
+; Death's Charge goes TO its target: only a foe whose direction is within ~60 degrees of the direction to the objective.
+Global Const $DEATHS_CHARGE_FORWARD_MIN_COS = 0.5
+; Heart of Shadow goes AWAY from its target (opposite direction): only a target at least ~120 degrees away from the direction to the objective.
+Global Const $HEART_OF_SHADOW_BEHIND_MAX_COS = -0.5
+; Closer than this to the objective the direction is meaningless (we are there): no directional shadow step
+Global Const $SHADOW_STEP_MIN_OBJECTIVE_DISTANCE = 100
+; v38.16: objective the current leg / chest walk is heading to. Set by the runs (ChestRunToward, MagmasChestRun, BorealChestRun,
+; GoToSignpostSafely), read by the unblock / low health callbacks that get no coordinates. Null = unknown: no directional shadow step.
+Global $skill_objective_x = Null
+Global $skill_objective_y = Null
+
 #Region Agents distances
+
+;~ v38.16: set the point the character is currently heading to (Null, Null clears it)
+Func SetSkillObjective($X, $Y)
+	$skill_objective_x = $X
+	$skill_objective_y = $Y
+EndFunc
+
+
+;~ v38.16: cosine of the angle between (player -> objective) and (player -> agent). Returns 2 (impossible value) when the
+;~ direction is undefined: unknown objective, objective or agent on top of the player.
+Func GetObjectiveDirectionCosine($me, $agent, $X, $Y)
+	If $X == Null Or $Y == Null Then Return 2
+	If $X == 0 And $Y == 0 Then Return 2
+	Local $myX = DllStructGetData($me, 'X')
+	Local $myY = DllStructGetData($me, 'Y')
+	Local $goalDX = $X - $myX
+	Local $goalDY = $Y - $myY
+	Local $goalLength = Sqrt($goalDX ^ 2 + $goalDY ^ 2)
+	If $goalLength < $SHADOW_STEP_MIN_OBJECTIVE_DISTANCE Then Return 2
+	Local $agentDX = DllStructGetData($agent, 'X') - $myX
+	Local $agentDY = DllStructGetData($agent, 'Y') - $myY
+	Local $agentLength = Sqrt($agentDX ^ 2 + $agentDY ^ 2)
+	If $agentLength < 1 Then Return 2
+	Return ($goalDX * $agentDX + $goalDY * $agentDY) / ($goalLength * $agentLength)
+EndFunc
+
+
+;~ v38.16: Death's Charge shadow-steps TO its target. Returns the foe to charge, or Null (= do not cast).
+;~ A foe qualifies only when it is AHEAD toward ($X, $Y): closer to the objective than the player AND within about 60 degrees
+;~ of the direction to it (cos >= $DEATHS_CHARGE_FORWARD_MIN_COS). Of those, the one nearest to the objective (furthest ahead).
+Func GetForwardFoeForDeathsCharge($X, $Y, $range = $RANGE_SPELLCAST)
+	If $X == Null Or $Y == Null Or ($X == 0 And $Y == 0) Then Return Null
+	Local $me = GetMyAgent()
+	Local $foes = GetFoesInRangeOfAgent($me, $range)
+	If Not IsArray($foes) Or UBound($foes) <= 0 Then Return Null
+	Local $playerDistToGoal = GetDistanceToPoint($me, $X, $Y)
+	If $playerDistToGoal < $SHADOW_STEP_MIN_OBJECTIVE_DISTANCE Then Return Null
+	Local $best = Null
+	Local $bestDistToGoal = 999999
+	For $foe In $foes
+		Local $distToGoal = GetDistanceToPoint($foe, $X, $Y)
+		If $distToGoal >= $playerDistToGoal Then ContinueLoop
+		Local $cos = GetObjectiveDirectionCosine($me, $foe, $X, $Y)
+		If $cos == 2 Or $cos < $DEATHS_CHARGE_FORWARD_MIN_COS Then ContinueLoop
+		If $distToGoal < $bestDistToGoal Then
+			$best = $foe
+			$bestDistToGoal = $distToGoal
+		EndIf
+	Next
+	Return $best
+EndFunc
+
+
+;~ v38.16: Heart of Shadow shadow-steps AWAY from its target (opposite direction). To move toward ($X, $Y) the target must be
+;~ BEHIND the player: cos(player->objective, player->target) <= $HEART_OF_SHADOW_BEHIND_MAX_COS (about 120+ degrees).
+;~ Candidates: any NPC in range (foes and allies, as the old code accepted both). Picks the one most directly behind.
+;~ Returns Null when nothing is behind (= do not cast it for movement).
+Func GetBehindTargetForHeartOfShadow($X, $Y, $range = $RANGE_SPELLCAST)
+	Local $me = GetMyAgent()
+	Local $npcs = GetNPCsInRangeOfAgent($me, Null, $range)
+	If Not IsArray($npcs) Or UBound($npcs) <= 0 Then Return Null
+	Local $best = Null
+	Local $bestCos = 2
+	For $npc In $npcs
+		Local $cos = GetObjectiveDirectionCosine($me, $npc, $X, $Y)
+		If $cos == 2 Or $cos > $HEART_OF_SHADOW_BEHIND_MAX_COS Then ContinueLoop
+		If $cos < $bestCos Then
+			$best = $npc
+			$bestCos = $cos
+		EndIf
+	Next
+	Return $best
+EndFunc
+
+
+;~ v38.16: make $target the selected target before a targeted shadow step, and wait (max ~0.4 s) until the game confirms it.
+;~ The skill command also carries the target ID, so if the selection is not confirmed it is only logged. Returns True if confirmed.
+Func SelectTargetForSkill($target)
+	If Not IsDllStruct($target) Then Return False
+	Local $targetID = DllStructGetData($target, 'ID')
+	If $targetID == 0 Then Return False
+	For $attempt = 1 To 2
+		If GetCurrentTargetID() == $targetID Then Return True
+		ChangeTarget($target)
+		Local $timer = TimerInit()
+		While TimerDiff($timer) < 200
+			Sleep(25)
+			If GetCurrentTargetID() == $targetID Then Return True
+		WEnd
+	Next
+	Debug('Target ' & $targetID & ' not confirmed as selected - casting with the explicit target ID')
+	Return False
+EndFunc
+
+
 ;~ Returns the distance between two agents.
 Func GetDistance($agent1, $agent2)
 	Return Sqrt((DllStructGetData($agent1, 'X') - DllStructGetData($agent2, 'X')) ^ 2 + (DllStructGetData($agent1, 'Y') - DllStructGetData($agent2, 'Y')) ^ 2)
@@ -101,6 +208,25 @@ Global $run_travel_failed = False
 ; v38.14: True only while RunFarmLoop runs a farm, so a failed travel from a Tools button never blocks MoveTo & co.
 Global $run_in_progress = False
 Global $run_travel_failed_warned = False
+; v38.15: set when a chest run finished its route and is about to /resign while the player is still alive.
+; Death during the resign / map-back wait must not turn a latched success into a failure.
+Global $run_success_latched = False
+
+
+;~ v38.15: call immediately before /resign (or the farm's equivalent return-to-outpost).
+;~ $loopResult = $FAIL if the route was aborted (death, blocked, timeout, map not reached).
+;~ If the loop finished: SUCCESS is latched when the player is still alive (chest count does not matter,
+;~ including no chest spawned or detected). If already dead, the following /resign is a death-recovery
+;~ resign and is a failure. After a latch, later death during map-back must not change the result.
+Func ChestRunResultBeforeResign($loopResult)
+	If $loopResult == $PAUSE Then Return $PAUSE
+	If $loopResult == $FAIL Then Return $FAIL
+	If IsPlayerAlive() Then
+		$run_success_latched = True
+		Return $SUCCESS
+	EndIf
+	Return $FAIL
+EndFunc
 
 
 ;~ v38.14: True when the current run must end now (stuck watchdog tripped, or a travel failed and was not recovered)

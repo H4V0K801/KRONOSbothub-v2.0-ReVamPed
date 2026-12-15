@@ -279,6 +279,12 @@ Func StuckWatchdogAfterRun($result)
 		EndIf
 	EndIf
 	ResetAllFarmSetupsAfterStuck()
+	; v38.15: if /resign was already issued on a finished route while alive, a stuck trip during the map-back wait
+	; is not a failed run (the character may die after resign while waiting to zone)
+	If $run_success_latched Then
+		Notice('[Stuck] Recovered (' & $stuck_wd_recoveries & ' this session) after a finished run - still counted as success, farm setup will run again from the start')
+		Return $result
+	EndIf
 	Notice('[Stuck] Recovered (' & $stuck_wd_recoveries & ' this session): run counted as failed, farm setup will run again from the start, statistics kept')
 	Return $FAIL
 EndFunc

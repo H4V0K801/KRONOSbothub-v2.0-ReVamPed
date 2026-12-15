@@ -569,6 +569,11 @@ EndFunc
 #Region Find and open Chests
 ;~ Max distance between player and chest after OpenChest for the chest to count as opened (GoToSignpostSafely stops at 250)
 Global Const $CHEST_OPENED_MAX_DISTANCE = 300
+;~ v38.15: max time spent walking the last few steps to a chest before OpenChest (see ReachChestBeforeOpening)
+Global Const $CHEST_REACH_TIMEOUT = 3000
+;~ v38.15: True while the main thread walks to / opens / loots a chest. The '/stuck' resync Adlib (CombatStuckResync) skips
+;~ its tick while it is set: a resync in the middle of the interaction cancelled the walk to the chest or to the loot.
+Global $chest_interaction_active = False
 
 ;~ Scans for chests and return the first one found around the player or the given coordinates
 ;~ If flagged is set to true, it will return previously found chests
@@ -647,11 +652,17 @@ Func FindAndOpenChests($range = $RANGE_EARSHOT, $survivalFunction = Null, $block
 			;Final solution, caution, chest is considered as signpost by game client
 			GoToSignpostSafely($agent, $survivalFunction, $blockedFunction)
 			If IsPlayerDead() Then Return $openedChests
+			$chest_interaction_active = True
 			RandomSleep(200)
 			If $survivalFunction <> Null Then $survivalFunction()
+			; v38.15: a skill cast by the survival function stops the GoSignpost walk - walk again before opening
+			ReachChestBeforeOpening($agent)
 			OpenChest()
 			RandomSleep(1000)
-			If IsPlayerDead() Then Return $openedChests
+			If IsPlayerDead() Then
+				$chest_interaction_active = False
+				Return $openedChests
+			EndIf
 			If $survivalFunction <> Null Then $survivalFunction()
 			$me = GetMyAgent()
 			; Only mark the chest as opened (2) if we actually got to it - if the walk was blocked the chest stays 'seen' (1)
@@ -664,6 +675,7 @@ Func FindAndOpenChests($range = $RANGE_EARSHOT, $survivalFunction = Null, $block
 				Warn('Could not reach chest (gadget ' & $gadgetID & ') - it will be retried')
 			EndIf
 			PickUpItems()
+			$chest_interaction_active = False
 			$me = GetMyAgent()
 		EndIf
 	Next
@@ -693,6 +705,8 @@ Func GoToSignpostSafely($signpost, $survivalFunction = Null, $blockedFunction = 
 	Local $me = GetMyAgent()
 	Local $x = DllStructGetData($signpost, 'X')
 	Local $y = DllStructGetData($signpost, 'Y')
+	; v38.16: the chest is the objective while walking to it (blockedFunction / low health callbacks read it)
+	SetSkillObjective($x, $y)
 	Local $blocked = 0
 	; Wall-clock safety cap: the blocked counter only grows while standing still, so circling/rubberbanding never ended the loop
 	Local $walkTimer = TimerInit()
@@ -709,6 +723,29 @@ Func GoToSignpostSafely($signpost, $survivalFunction = Null, $blockedFunction = 
 	If $survivalFunction <> Null Then $survivalFunction()
 	GoSignpost($signpost)
 	PingSleep(100)
+EndFunc
+
+
+;~ v38.15: make sure we actually stand at the chest before OpenChest(). Any skill with an activation time (Shadow Form,
+;~ Shroud of Distress, ... cast by the survival function or an Adlib between GoSignpost and OpenChest) stops the
+;~ GoSignpost walk, OpenChest() then went out from too far away and the bot stood there until the 1 s sleep and the
+;~ loot wait ran out. Re-issues GoSignpost while standing still too far away. Bounded by $timeout.
+;~ Returns True when the player stands within $CHEST_OPENED_MAX_DISTANCE of the chest.
+Func ReachChestBeforeOpening($chest, $timeout = $CHEST_REACH_TIMEOUT)
+	Local $timer = TimerInit()
+	Local $retryTimer = 0
+	Local $me = GetMyAgent()
+	While IsPlayerAlive() And TimerDiff($timer) < $timeout
+		If GetDistance($me, $chest) <= $CHEST_OPENED_MAX_DISTANCE And Not GetIsMoving($me) Then Return True
+		If Not GetIsMoving($me) And Not IsCasting($me) And ($retryTimer == 0 Or TimerDiff($retryTimer) > 500) Then
+			Debug('Not at the chest yet - walking to it again')
+			GoSignpost($chest)
+			$retryTimer = TimerInit()
+		EndIf
+		PingSleep(100)
+		$me = GetMyAgent()
+	WEnd
+	Return GetDistance($me, $chest) <= $CHEST_OPENED_MAX_DISTANCE
 EndFunc
 #EndRegion Find and open Chests
 
@@ -867,17 +904,25 @@ Func MoveAvoidingBodyBlock($destinationX, $destinationY, $options = $default_mov
 
 				If $blocked > 8 Then CheckAndSendStuckCommand()
 				If $blocked > 10 Then
+					; v38.16: Heart of Shadow steps AWAY from its target, so it needs a target BEHIND us (relative to the destination);
+					; Death's Charge steps TO its target, so it needs a foe AHEAD. Neither is cast without such a target.
+					Local $behindTarget = Null
+					If $skillSlotHoS > 0 And IsRecharged($skillSlotHoS) And GetEnergy() > 5 Then $behindTarget = GetBehindTargetForHeartOfShadow($destinationX, $destinationY)
 					; If Heart of Shadow skill is available then use it to get unstuck
-					If $skillSlotHoS > 0 And IsRecharged($skillSlotHoS) And GetEnergy() > 5 Then
-						UseSkillEx($skillSlotHoS)
+					If $behindTarget <> Null Then
+						SelectTargetForSkill($behindTarget)
+						UseSkillEx($skillSlotHoS, $behindTarget)
 						PingSleep(50)
 						MoveRadial($destinationX, $destinationY, $moveVariance)
 					; If Death Charge skill is available then use it to get unstuck
-					ElseIf $skillSlotDeathsCharge > 0 And CountFoesInRangeOfAgent(GetMyAgent(), $RANGE_SPELLCAST) > 0 And IsRecharged($skillSlotDeathsCharge) And GetEnergy() > 5 Then
-						$target = GetFurthestNPCInRangeOfCoords($ID_ALLEGIANCE_FOE, DllStructGetData($me, 'X'), DllStructGetData($me, 'Y'), $RANGE_SPELLCAST)
-						UseSkillEx($skillSlotDeathsCharge, $target)
-						PingSleep(50)
-						MoveRadial($destinationX, $destinationY, $moveVariance)
+					ElseIf $skillSlotDeathsCharge > 0 And IsRecharged($skillSlotDeathsCharge) And GetEnergy() > 5 Then
+						$target = GetForwardFoeForDeathsCharge($destinationX, $destinationY)
+						If $target <> Null Then
+							SelectTargetForSkill($target)
+							UseSkillEx($skillSlotDeathsCharge, $target)
+							PingSleep(50)
+							MoveRadial($destinationX, $destinationY, $moveVariance)
+						EndIf
 					EndIf
 				EndIf
 			EndIf

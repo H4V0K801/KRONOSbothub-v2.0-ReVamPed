@@ -36,6 +36,9 @@ Global Const $CHEST_KNOCKDOWN_GUARD_INTERVAL = 500
 Global Const $CHEST_SHADOWFORM_RECAST = 19500
 Global Const $CHEST_SHADOWFORM_MIN_ENERGY = 15
 Global Const $CHEST_SHADOWFORM_ENERGY_WAIT = 3000
+; v38.15: after an energy wait that did not reach the minimum, no new wait before this much time has passed. Without it every
+; pass of the run loop (every ~200 ms) blocked another 3 s, so the character stood still until energy came back.
+Global Const $CHEST_SHADOWFORM_ENERGY_RETRY = 5000
 Global Const $CHEST_DWARVEN_STABILITY_COST = 5
 Global Const $CHEST_DARK_ESCAPE_COST = 5
 Global Const $CHEST_STUCK_DISTANCE = 40
@@ -54,6 +57,7 @@ Global $chest_timer_shroud = Null
 Global $chest_goal_x = Null
 Global $chest_goal_y = Null
 Global $chest_skill_busy = False
+Global $chest_sf_energy_wait_timer = Null
 
 Global $g_hStuckDamageTimer = 0
 Global $g_fLastHealthPct = 1.0
@@ -69,9 +73,11 @@ Func LowHealthMonitor()
 	Local $myEnergy = GetEnergy()
 	If $myEnergy < 5 Then Return
 
-	If $chest_goal_x <> Null Then
+	; v38.16: direction = the current objective ($skill_objective_*: leg waypoint, or the chest while walking to it), never
+	; the stale $chest_goal of an earlier leg. Death's Charge only on a foe ahead, Heart of Shadow only on a target behind.
+	If $skill_objective_x <> Null Then
 		If ChestSkillReady($CHEST_DEATHS_CHARGE) Then
-			Local $chargeTarget = GetTargetToEscapeWithDeathsCharge($chest_goal_x, $chest_goal_y)
+			Local $chargeTarget = GetForwardFoeForDeathsCharge($skill_objective_x, $skill_objective_y)
 			If IsDllStruct($chargeTarget) Then
 				Notice('Low health - Death''s Charge')
 				ChestUseEscapeSkill($CHEST_DEATHS_CHARGE, $chargeTarget)
@@ -79,7 +85,7 @@ Func LowHealthMonitor()
 			EndIf
 		EndIf
 		If ChestSkillReady($CHEST_HEART_OF_SHADOW) Then
-			Local $shadowTarget = GetHeartOfShadowTarget($chest_goal_x, $chest_goal_y)
+			Local $shadowTarget = GetBehindTargetForHeartOfShadow($skill_objective_x, $skill_objective_y)
 			If IsDllStruct($shadowTarget) Then
 				Notice('Low health - Heart of Shadow')
 				ChestUseEscapeSkill($CHEST_HEART_OF_SHADOW, $shadowTarget)
@@ -99,7 +105,14 @@ Local $stuckCounter = 0
 Func CombatStuckResync()
 	If Not IsPlayerAlive() Then Return
 
-	Local $currentHealth = GetHealth()
+	Local $me = GetMyAgent()
+	Local $currentHealth = GetHealth($me)
+	; v38.15: no '/stuck' while opening / looting a chest or while casting: the resync cancelled the walk to the chest or to
+	; the loot (and the main thread was asleep in a wait loop, so nothing walked again). It is only useful while running.
+	If $chest_interaction_active Or $chest_skill_busy Or IsCasting($me) Then
+		$g_fLastHealthPct = $currentHealth
+		Return
+	EndIf
 
 	If $currentHealth < $g_fLastHealthPct Then
 		If $g_hStuckDamageTimer == 0 Or TimerDiff($g_hStuckDamageTimer) >= $STUCK_REFIRE_INTERVAL Then
@@ -145,6 +158,8 @@ Func ChestRunToward($X, $Y)
 	If IsPlayerDead() Then Return $FAIL
 	$chest_goal_x = $X
 	$chest_goal_y = $Y
+	; v38.16: the leg's waypoint is the objective of every Death's Charge / Heart of Shadow decision until the next leg
+	SetSkillObjective($X, $Y)
 	Move($X, $Y)
 	Local $blockedCounter = 0
 	Local $me = GetMyAgent()
@@ -240,44 +255,13 @@ Func ChestUPathAround($goalX, $goalY)
 	Move($goalX, $goalY)
 EndFunc
 
+;~ v38.16: kept as wrappers, the rules live in Utils-Agents.au3 (GetForwardFoeForDeathsCharge / GetBehindTargetForHeartOfShadow)
 Func GetTargetToEscapeWithDeathsCharge($X, $Y)
-	Local $me = GetMyAgent()
-	Local $playerDistToGoal = GetDistanceToPoint($me, $X, $Y)
-	Local $targetDistance = 999999
-	Local $target = Null
-	Local $foes = GetFoesInRangeOfAgent($me, $RANGE_SPELLCAST)
-	If Not IsArray($foes) Or UBound($foes) <= 0 Then Return Null
-	For $foe In $foes
-		Local $distToGoal = GetDistanceToPoint($foe, $X, $Y)
-		If $distToGoal < $playerDistToGoal - 100 And $distToGoal < $targetDistance Then
-			$target = $foe
-			$targetDistance = $distToGoal
-		EndIf
-	Next
-	Return $target
+	Return GetForwardFoeForDeathsCharge($X, $Y)
 EndFunc
 
 Func GetHeartOfShadowTarget($X, $Y)
-	Local $me = GetMyAgent()
-	Local $playerDistToGoal = GetDistanceToPoint($me, $X, $Y)
-	Local $best = Null
-	Local $bestDistance = 999999
-	Local $foes = GetFoesInRangeOfAgent($me, $RANGE_SPELLCAST)
-	If IsArray($foes) And UBound($foes) > 0 Then
-		For $foe In $foes
-			If GetDistanceToPoint($foe, $X, $Y) > $playerDistToGoal + 100 Then
-				Local $distance = GetDistance($me, $foe)
-				If $distance < $bestDistance Then
-					$best = $foe
-					$bestDistance = $distance
-				EndIf
-			EndIf
-		Next
-	EndIf
-	If IsDllStruct($best) Then Return $best
-	Local $npc = GetNPCInTheBack($X, $Y)
-	If IsDllStruct($npc) Then Return $npc
-	Return Null
+	Return GetBehindTargetForHeartOfShadow($X, $Y)
 EndFunc
 
 Func ChestUnblockTowards($X, $Y)
@@ -303,12 +287,16 @@ EndFunc
 Func ChestUseEscapeSkill($skillSlot, $target = Null)
 	Local $wasBusy = $chest_skill_busy
 	$chest_skill_busy = True
+	; v38.16: a targeted shadow step (Death's Charge / Heart of Shadow) selects its target first and waits for the game to confirm it
+	If $target <> Null Then SelectTargetForSkill($target)
 	UseSkillEx($skillSlot, $target)
 	$chest_skill_busy = $wasBusy
 EndFunc
 
 Func ChestDefendFunction($X, $Y)
-	Local $recast = ChestMaintainShadowForm()
+	; v38.15: the run target is passed on so the character keeps running while Shadow Form waits for energy
+	; ((0, 0) = at a chest: stay there)
+	Local $recast = ChestMaintainShadowForm($X, $Y, Not ($X == 0 And $Y == 0))
 	; Shadow Form first: Shroud is only cast if it leaves the 20 energy a due SF refresh needs
 	ChestMaintainShroud()
 	Return $recast
@@ -352,19 +340,29 @@ EndFunc
 ;~ Shadow Form upkeep. v20: WHEN = pre-v18 timing (19.5 s after our last SF, SF recharged, bounded 3 s wait for 20 energy
 ;~ with foes near, nothing under 15). HOW = v18: Deadly Paradox first, Shadow Form right after it, DP only with 20 energy.
 ;~ Returns True if Shadow Form was cast.
-Func ChestMaintainShadowForm()
+Func ChestMaintainShadowForm($X = 0, $Y = 0, $keepRunning = False)
 	If $chest_timer_shadowform <> Null And TimerDiff($chest_timer_shadowform) < $CHEST_SHADOWFORM_RECAST Then Return False
 	If $CHEST_SHADOWFORM < 1 Or Not IsPlayerAlive() Then Return False
 	If Not IsRecharged($CHEST_SHADOWFORM) Then Return False
 
 	Local $me = GetMyAgent()
-	If GetEnergy() < $SF_COMBO_MIN_ENERGY Then
+	; v38.15: the 20 energy wait is only worth it when Deadly Paradox will be cast with Shadow Form (DP on the bar and
+	; recharged). Without DP the cast only needs the old SF minimum, so there is nothing to wait for above it.
+	Local $neededEnergy = ChestSkillReady($CHEST_DEADLY_PARADOX) ? $SF_COMBO_MIN_ENERGY : $CHEST_SHADOWFORM_MIN_ENERGY
+	If GetEnergy() < $neededEnergy Then
 		Local $nearest = GetNearestEnemyToAgent($me)
-		If $nearest <> Null And GetDistance($me, $nearest) < $RANGE_SPELLCAST Then
+		; v38.15: no new wait right after one that did not get the energy (see $CHEST_SHADOWFORM_ENERGY_RETRY)
+		Local $mayWait = ($chest_sf_energy_wait_timer == Null Or TimerDiff($chest_sf_energy_wait_timer) > $CHEST_SHADOWFORM_ENERGY_RETRY)
+		If $mayWait And $nearest <> Null And GetDistance($me, $nearest) < $RANGE_SPELLCAST Then
+			Debug('Shadow Form due - waiting for energy')
 			Local $waitTimer = TimerInit()
-			While IsPlayerAlive() And GetEnergy() < $SF_COMBO_MIN_ENERGY And TimerDiff($waitTimer) < $CHEST_SHADOWFORM_ENERGY_WAIT
+			While IsPlayerAlive() And GetEnergy() < $neededEnergy And TimerDiff($waitTimer) < $CHEST_SHADOWFORM_ENERGY_WAIT
+				; v38.15: keep running while waiting (an Adlib cast, a knockdown or '/stuck' can stop the character and the
+				; run loop that would move it again is blocked here)
+				If $keepRunning And Not IsPlayerMoving() Then Move($X, $Y)
 				Sleep(250)
 			WEnd
+			If GetEnergy() < $neededEnergy Then $chest_sf_energy_wait_timer = TimerInit()
 		EndIf
 		If GetEnergy() < $CHEST_SHADOWFORM_MIN_ENERGY Then Return False
 	EndIf
@@ -445,6 +443,9 @@ Func ChestResetRunState()
 	$chest_goal_x = Null
 	$chest_goal_y = Null
 	$chest_skill_busy = False
+	$chest_sf_energy_wait_timer = Null
+	$chest_interaction_active = False
+	SetSkillObjective(Null, Null)
 EndFunc
 
 ;~ Combined recovery sequence for stubborn blocks

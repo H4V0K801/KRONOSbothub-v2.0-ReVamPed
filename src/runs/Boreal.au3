@@ -78,8 +78,10 @@ Global $boreal_has_pious_haste = False
 ;~ Main method to chest farm Boreal
 Func BorealChestFarm()
 	If Not $boreal_farm_setup Then SetupBorealFarm()
-	Local $result = BorealChestFarmLoop()
+	; v38.15: latch SUCCESS immediately before /resign if the route finished and the player is still alive
+	Local $result = ChestRunResultBeforeResign(BorealChestFarmLoop())
 	RobustResignAndReturnToOutpost($ID_BOREAL_STATION)
+	; Do not re-check alive/dead after resign: a death while waiting to map back must not change a latched success
 	Return $result
 EndFunc
 
@@ -201,8 +203,9 @@ Func BorealChestFarmLoop()
 	Next
 
 	Info('Opened ' & $openedChests & '/' & $totalChestsCount & ' chests.')
-	; Result cannot be considered a failure if no chests were found
-	Return IsPlayerAlive() ? $SUCCESS : $FAIL
+	; v38.15: the route is done, even if no chest spawned or $totalChestsCount is 0. The wrapper latches success
+	; and /resigns if still alive; an earlier Return $FAIL stays a failure.
+	Return $SUCCESS
 EndFunc
 
 
@@ -225,13 +228,19 @@ EndFunc
 
 ;~ Function to unblocked when opening chests
 Func BorealUnblock()
-	If $boreal_has_heart_of_shadow And IsRecharged($BOREAL_HEART_OF_SHADOW) And GetEnergy() >= 5 Then
-		Local $target = GetNearestEnemyToAgent(GetMyAgent())
-		If $target == Null Then $target = GetMyAgent()
-		UseSkillEx($BOREAL_HEART_OF_SHADOW, $target)
+	; v38.16: direction = $skill_objective_* (the chest while walking to it, set by GoToSignpostSafely).
+	; Heart of Shadow steps AWAY from its target: needs a target behind us. Death's Charge steps TO its target: needs a foe ahead.
+	Local $behindTarget = Null
+	If $boreal_has_heart_of_shadow And IsRecharged($BOREAL_HEART_OF_SHADOW) And GetEnergy() >= 5 Then $behindTarget = GetBehindTargetForHeartOfShadow($skill_objective_x, $skill_objective_y)
+	If $behindTarget <> Null Then
+		SelectTargetForSkill($behindTarget)
+		UseSkillEx($BOREAL_HEART_OF_SHADOW, $behindTarget)
 	ElseIf $boreal_has_deaths_charge And IsRecharged($BOREAL_DEATHS_CHARGE) And GetEnergy() >= 5 Then
-		Local $target = GetFurthestNPCInRangeOfCoords($ID_ALLEGIANCE_FOE, Null, Null, $RANGE_SPELLCAST)
-		If $target <> Null Then UseSkillEx($BOREAL_DEATHS_CHARGE, $target)
+		Local $target = GetForwardFoeForDeathsCharge($skill_objective_x, $skill_objective_y)
+		If $target <> Null Then
+			SelectTargetForSkill($target)
+			UseSkillEx($BOREAL_DEATHS_CHARGE, $target)
+		EndIf
 	EndIf
 EndFunc
 
@@ -241,11 +250,15 @@ Func BorealSpeedRun()
 	If IsPlayerDead() Then Return $FAIL
 	Local $me = GetMyAgent()
 	Local $myHealthPercent = DllStructGetData($me, 'HealthPercent')
-	;~ If health is very low, attempt to shadow step away from nearest target
+	;~ If health is very low, attempt to shadow step away from a target behind us
+	; v38.16: it was cast on the NEAREST foe, which steps away from it in any direction (also backwards through foes already
+	; passed). It is an escape that moves us, not a pure heal, so it follows the same rule: only with a target behind us.
 	If $boreal_has_heart_of_shadow And $myHealthPercent < 0.2 And GetEnergy() >= 5 And IsRecharged($BOREAL_HEART_OF_SHADOW) Then
-		Local $target = GetNearestEnemyToAgent($me)
-		If $target == Null Then $target = $me
-		UseSkillEx($BOREAL_HEART_OF_SHADOW, $target)
+		Local $target = GetBehindTargetForHeartOfShadow($skill_objective_x, $skill_objective_y)
+		If $target <> Null Then
+			SelectTargetForSkill($target)
+			UseSkillEx($BOREAL_HEART_OF_SHADOW, $target)
+		EndIf
 	EndIf
 	;~ If health is low, cast Shroud of Distress
 	If $boreal_has_shroud_of_distress And $myHealthPercent < 0.6 And GetEnergy() >= 10 And IsRecharged($BOREAL_SHROUD_OF_DISTRESS) Then
@@ -291,6 +304,8 @@ EndFunc
 ;~ Main function for chest run
 Func BorealChestRun($X, $Y)
 	Local $runTimer = TimerInit()
+	; v38.16: this leg's waypoint is the objective for Death's Charge / Heart of Shadow
+	SetSkillObjective($X, $Y)
 	Move($X, $Y)
 	Local $me = GetMyAgent()
 	While GetDistanceToPoint($me, $X, $Y) > $RANGE_ADJACENT
