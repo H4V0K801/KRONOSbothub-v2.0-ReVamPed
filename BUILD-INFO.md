@@ -1,6 +1,6 @@
 # Build info: KRONOSbothub v2.0 ReVamPed by AMG
 
-- Version: **v38.14.2-bridge** (2026-12-05)
+- Version: **v38.16-bridge** (2026-12-14)
 - Base: Bothub 2.0 by caustic-kronos (upstream commit reference ca18c0c, see `VERSION`), revamped by AMG
 - Includes: GWBridge (`bridge/bin/GWBridge.dll`) and GWCA 4.8.10 (`bridge/bin/gwca.dll`, prebuilt from GWToolbox++), hashes also in `bridge/bin/SHA256SUMS`
 - Run: `BotsHub.au3` with AutoIt 3.3.16.1+ in 32-bit (x86) mode, as administrator
@@ -11,22 +11,22 @@
 | SHA-256 | Size (bytes) | File |
 |---|---:|---|
 | `aaafc4c94e3be0269d64c814a8a46afce635f4ea5d57e42bf9da57ec9d9a7353` | 205045 | `ANALYSIS.md` |
-| `e8567cbed989ad899de79406bcc1869606a6ccb652158069384a78df8740baaa` | 54731 | `BotsHub.au3` |
+| `dcd0ef9ddce93ae7a0be0fb16a0afd20badbb9c1c7d84137a2b44d7c2c22a08c` | 54841 | `BotsHub.au3` |
 | `a41aad8ec6979aeb8500aa9181ad874ed945d7ae71992b1fac877dfab49d475d` | 28244 | `CHANGELOG-FIXES.md` |
-| `69bb3e79f648413c5a19a238e8d510de9fa13f688280270a0a6d74f074081840` | 122076 | `CHANGELOG.md` |
+| `0dd4249f6dca523a1faf8f7f12433cfe811cc9a16f6749f96ae256918811511a` | 126925 | `CHANGELOG.md` |
 | `56be385a829c190139426480ac50eeb5ed71520e3e4a8e512ae57dd2682a2522` | 15656 | `CHANGES.md` |
 | `e738063e94cb9a81d131514fa20cf03e9368ebdeb1847e3f6b37857ff45bbe5e` | 5600 | `CREDITS.md` |
 | `ffd4b3c80339a914e359e8196e414444dcd87f71d9b4a90ec2e0ce351eb3faf1` | 758 | `LICENSE` |
 | `1680a9960bbc64d9f35509d49039f9c9857b2a7191310ea9772d191f1ebde5f6` | 17179 | `README.md` |
 | `4eb1db6149768ef483476b4b1f76af7d65344b388cde051573bcf96225648205` | 40402 | `TESTING.md` |
-| `ca59ea4f110e9196982ae9930cc5ea8456d0d2f0ae48d913303e4bd40bfa4d7e` | 14674 | `VERSION` |
+| `bb74ed15026616bb2590fbd9aa72db8e9f991989719b10c4c50b216cd9120908` | 15117 | `VERSION` |
 | `81a0d7d09a438b60d2abdb6ac29df85c41b1b061acc35aeff91bb95973cf2a8e` | 130425 | `assets/icon/BotsHub.ico` |
 | `c3f5d463ad6c74cafea1a245a7581eb8476c8e5fb40209c1817da3a4490073b9` | 83075 | `assets/icon/BotsHub.png` |
 | `91a6cbb62ad9f2e3b4ed15b8b77ce4dabca67901e6e15c2f93fb86d14daf2ef1` | 1254 | `assets/icon/xunlai_chest.bmp` |
 | `21f19258f6c0209e48b5893d96ea363440a34e9eea27e40517690bd01a5a2d97` | 3303 | `assets/icon/xunlai_chest.png` |
 | `52a434f0de391f6ba9254d9be5055a4533aec8eb93cdeeb675aafa2908e8dcea` | 6413 | `bridge/TESTING.md` |
 | `11a21563285f471d85e1fa2e2aa4ff86d0b0cea88560319806b52d4a0dc7bc1d` | 39284 | `bridge/au3/GWBridge.au3` |
-| `95e502fa9874a3d5b2cb5cd338519b612a90308aa6497be17bae5c793adb008b` | 3321 | `bridge/au3/GWBridge_BotsHub.au3` |
+| `3d2b0b4267a9d5502b2fedb01f85262c4bc838f1dfdeccdf362b06351a06ec18` | 3319 | `bridge/au3/GWBridge_BotsHub.au3` |
 | `c5a7357a271400b9f9b2936bf45399e27ef3454571e7291eafa0e3c7e6424f88` | 4554 | `bridge/au3/GWBridge_Layout.au3` |
 | `fd5fac9bec7c76e87d29a940cd090d2db099214f0f1304cf79ffc43161c62503` | 72192 | `bridge/bin/GWBridge.dll` |
 | `3d7a6f5627a2db4a667de5ae73057c4027379b9d0f411b538c76d82e7a9e905c` | 154 | `bridge/bin/SHA256SUMS` |
@@ -74,7 +74,7 @@
 | `641e07879bea60eabce859c4f69d4e59dd514803befb53867d6947e2dffed1c3` | 33609 | `lib/JSON.au3` |
 | `f39b16e41ac1642804bfda10e82bc5cca5c14ffb5e3cadfc1675689569d8678e` | 58095 | `lib/SQLite.au3` |
 | `b03842e7b7797e345cebfdd4b189d4759b3c8b6036b99f9a80fad59d3d13cacc` | 289 | `lib/SQLite.dll.au3` |
-| `509f796b049eaa4f9ab4b6334d3bd30c99f59c36fe931b7356901ecafb8d5fd8` | 36678 | `lib/Utils-Agents.au3` |
+| `636f4596c272297de953c85ee13305f45b2fe489fbb26e036c9f2808a736b748` | 42663 | `lib/Utils-Agents.au3` |
 | `44e990153b2b565d51765b3edc6e2429b483a876fe4c9aa3d2b7c31728c2069b` | 5880 | `lib/Utils-Console.au3` |
 | `2787fd02bccecdd978318f2535e52887326ac308a06e2dcd185efa53f314b2c7` | 15540 | `lib/Utils-Debugger.au3` |
 | `a00152e0b6afefc5c461c5d42b4fa69524f2a1c0fef8b3c83699bcf86ce121d7` | 33001 | `lib/Utils-ItemsPanel.au3` |
@@ -82,12 +82,12 @@
 | `4a242de6ffdcc55ff99d403ecfbadc860249cef267e296f3621fd636277167a3` | 7893 | `lib/Utils-Session.au3` |
 | `2c604cb154398955dbdc965cb8be1af2db3d42b4e9b9394c300cfb44f0ea11e4` | 12435 | `lib/Utils-ShadowForm.au3` |
 | `7e188cb83c8d43393ad5a3e2ff3a8315a03439994f5daae385d5bed7ad42172e` | 14080 | `lib/Utils-Shared_Memory.au3` |
-| `024ce287e58abd54443efcce334b0a98f2e45e878c221ea2e7a23e4dd989619b` | 196511 | `lib/Utils-Storage.au3` |
+| `113fcc45ef2c8cf381c74c0493753c979d863184d018155f0b0ae8ff85b54537` | 197272 | `lib/Utils-Storage.au3` |
 | `06da3266c27e65e3b3a85ac27cda1d805828b8ee63b27a99229200445e6904f2` | 24863 | `lib/Utils-StorageSetup-GUI.au3` |
 | `e6e6b5dfc43f03f134a1bf36d195d93797a833b84753b41de36b5c20843d0771` | 77216 | `lib/Utils-StorageSort.au3` |
-| `11009c31589cf97ad0e40413d451a8c6c587869cb6a4c69d04543b7df514fd05` | 13111 | `lib/Utils-StuckWatchdog.au3` |
+| `910ce4afaf5c249ac651f3ff5277c8c3f6073aa94347c3c4907e97054e3bd50e` | 13523 | `lib/Utils-StuckWatchdog.au3` |
 | `abb45fd1f4996e7378b6316b9f1d09e6a0794f5aa38c055605debcf040fd6206` | 34906 | `lib/Utils-TitlesTab.au3` |
-| `08ba856f4fa2daf79d57b1438336173c9f4bc7f93e319fa310a7763e68a6944f` | 115497 | `lib/Utils.au3` |
+| `4d5f28714efa89db1781384aeddc897fe8ca977ab12441b78b306fb54e8fe781` | 117894 | `lib/Utils.au3` |
 | `9dfb9dcc1378446acda8b33035f8a145dcfbc15871c0063417f79a0719a6a0e8` | 2539008 | `sqlite3.dll` |
 | `784866bebd1f8184c5141550b6db0d5d6b8c75965c256e2fb0bef02cfa723a3b` | 7050 | `src/LoadWaitHelpers.au3` |
 | `3282c99ceb9ad260b3394bc632c658b87c279e1ebe67dbda8217833edff982ff` | 7700 | `src/farms/CoF.au3` |
@@ -126,11 +126,11 @@
 | `842db78afe4ba08c150f1754b0caf1ccf17ff9525741aca3f83e122def5ee733` | 59341 | `src/missions/Underworld.au3` |
 | `4b0dabceca4c45807f52a691d9777e1aa343a2c54631bf0fe08cd9ee5495d530` | 6341 | `src/missions/Voltaic.au3` |
 | `33d1b58ddab743a55ece4fca5be89d71a8b8d993c29b46c7b5f9ba2b258b18fa` | 17788 | `src/missions/WarSupplyKeiran.au3` |
-| `bc22ac30216fdc96460ba3524699745a279b2b96edc1034821a85747435f9bb6` | 11975 | `src/runs/Boreal.au3` |
-| `af49ff5c419dac575087fa678cc6ca6fbc11b2172bee778607f160dfe3423d89` | 16252 | `src/runs/ChestFarmCommon.au3` |
-| `e76a4d99a782b6d058630149ac10025b0afaf0d3780d0c0c968a17c0c1e33ed2` | 15774 | `src/runs/MagmasRun.au3` |
-| `24e44d2bd0b2ac7ee93ffe51940e430f40714084a77ed461b3fc8c41391c5a7f` | 8612 | `src/runs/Pongmei.au3` |
-| `3558b9b57e3f2179af5456cc3440272f2e05998848c180bf99a6f9f12af88f9f` | 15174 | `src/runs/Tasca.au3` |
+| `41c3f8b08fc1ef1a0c441421928f69fd652907ca03c4ccf4609cb283af5519c1` | 13090 | `src/runs/Boreal.au3` |
+| `f0031c4568fd9f020eb0cf77da66f44dd204696e762de2503cc83079ff044704` | 17930 | `src/runs/ChestFarmCommon.au3` |
+| `90910ece28696d40dbfd9952711a3619c188bc41e35d288a1d545d52df7c5c6f` | 17840 | `src/runs/MagmasRun.au3` |
+| `fd6df878dcf5df72dc98177acf79433bfb0bacde7e54d96c5979a28f0fe24f8f` | 10230 | `src/runs/Pongmei.au3` |
+| `5acc33cbbbd68a8bb97945e11ce02b242ebdc5a832621cc4f96fe66e19a3e6b1` | 15989 | `src/runs/Tasca.au3` |
 | `1e955c923e1a1f4783fe199334a97c276f687daca03baa321c9ed0fe688d56ca` | 15641 | `src/titles/LDOA.au3` |
 | `30048b380e7d99b2a8db046c11900402a3c282e81f2503447309c1b7d3a91ec2` | 3322 | `src/utilities/BonderFollower.au3` |
 | `0a4fdb19312783c52cbb70296114688f67a54257fd2f5276374b857af3625c4d` | 1345 | `src/utilities/BonderModes.au3` |

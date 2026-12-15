@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.14.2-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.16-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1
@@ -398,6 +398,8 @@ EndFunc
 
 ;~ One run (the v30 RunFarmLoop body)
 Func RunFarmLoopOnce()
+	; v38.15: a leftover latch from a previous run must not keep this one successful
+	$run_success_latched = False
 	; Farm Name;Farm function;Inventory space;Farm duration
 	; v38.2: extract-leaf cache is no longer cleared on every run. It is cleared on Load,
 	; Apply, a tree tick change, and the Start button (see GuiStartButtonHandler).

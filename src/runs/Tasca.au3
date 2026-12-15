@@ -96,7 +96,8 @@ Func TascaChestFarm()
 		AdlibUnRegister("ChestKnockdownGuard")
 		Return $FAIL
 	EndIf
-	Local $result = TascaChestFarmLoop()
+	; v38.15: latch SUCCESS now, immediately before /resign, if the route finished and the player is still alive
+	Local $result = ChestRunResultBeforeResign(TascaChestFarmLoop())
 
 	; === STOP Monitors ===
 	AdlibUnRegister("LowHealthMonitor")
@@ -105,6 +106,7 @@ Func TascaChestFarm()
 	AdlibUnRegister("ChestKnockdownGuard")
 
 	RobustResignAndReturnToOutpost($ID_THE_GRANITE_CITADEL)
+	; Do not re-check alive/dead after resign: a death while waiting to map back must not change a latched success
 	Return $result
 EndFunc
 
@@ -281,11 +283,9 @@ Func TascaChestFarmLoop()
 	;ToggleMapping()
 ;	UnregisterBurstHealingUnit()
 	Info('Opened ' & $openedChests & ' chests.')
-	If IsPlayerAlive() Then
-		Return $SUCCESS
-	Else
-		Return $FAIL
-	EndIf
+	; v38.15: the route is done (last waypoint reached), even if no chest spawned. The wrapper latches success
+	; and /resigns if still alive; an earlier Return $FAIL (death, blocked, timeout) stays a failure.
+	Return $SUCCESS
 EndFunc
 
 ;~ Heroes are parked at the start once the route has moved away from them
@@ -307,7 +307,8 @@ EndFunc
 
 ;~ Function to unblock when opening chests - jumps towards the chest currently being approached
 Func UnblockWhenOpeningChests()
-	ChestUnblockTowards($chest_goal_x, $chest_goal_y)
+	; v38.16: while walking to a chest the chest is the objective (GoToSignpostSafely sets $skill_objective_*; $chest_goal is the same chest here)
+	ChestUnblockTowards($skill_objective_x, $skill_objective_y)
 EndFunc
 
 ;~ Index of the waypoint that is closest to the given coordinates
@@ -365,11 +366,17 @@ Func TascaOpenChestsAtWaypoint($waypointIndex)
 		; Chest is considered as a signpost by the game client
 		GoToSignpostSafely($chest, TascaDefendFunctionForChests, UnblockWhenOpeningChests)
 		If IsPlayerDead() Then Return $opened
+		$chest_interaction_active = True
 		RandomSleep(200)
 		ChestDefendFunction(0, 0)
+		; v38.15: a Shadow Form / Shroud cast just above stops the GoSignpost walk - walk again before opening
+		ReachChestBeforeOpening($chest)
 		OpenChest()
 		RandomSleep(1000)
-		If IsPlayerDead() Then Return $opened
+		If IsPlayerDead() Then
+			$chest_interaction_active = False
+			Return $opened
+		EndIf
 		ChestDefendFunction(0, 0)
 		; Only count/mark the chest as opened if we actually reached it (the walk can give up when blocked).
 		; Each chest is still attempted only once per run ($tasca_chest_attempts), as before.
@@ -380,6 +387,7 @@ Func TascaOpenChestsAtWaypoint($waypointIndex)
 			Warn('Could not reach chest ' & $chestID & ' - not counted as opened')
 		EndIf
 		PickUpItems()
+		$chest_interaction_active = False
 
 		$chest = TascaFindChestForWaypoint($waypointIndex)
 	WEnd

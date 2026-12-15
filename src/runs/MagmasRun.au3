@@ -50,6 +50,9 @@ Global Const $MAGMAS_CHEST_RANGE = 2 * $RANGE_SPELLCAST
 ; The 20 s SoD threshold stays replaced by the v18 Shroud logic (AMG: keep Shroud as it is).
 Global Const $MAGMAS_SF_RECAST_MS = 5000
 Global Const $MAGMAS_ENERGY_WAIT_MS = 3000
+; v38.15: no new energy wait within this time after one that did not get the energy (same rule as the chest runs)
+Global Const $MAGMAS_ENERGY_RETRY_MS = 5000
+Global $magmas_energy_wait_timer = Null
 Global Const $MAGMAS_HEAL_HP = 0.35
 Global Const $MAGMAS_STUCK_DISTANCE = 40
 Global Const $MAGMAS_ARRIVAL_DISTANCE = 150
@@ -115,13 +118,15 @@ Func MagmasChestFarm()
 	AdlibRegister("LowHealthMonitor", $LOW_HEALTH_CHECK_INTERVAL)
 	AdlibRegister("ChestKnockdownGuard", $CHEST_KNOCKDOWN_GUARD_INTERVAL)
 
-	Local $result = MagmasChestFarmLoop()
+	; v38.15: latch SUCCESS immediately before resign if the route finished and the player is still alive
+	Local $result = ChestRunResultBeforeResign(MagmasChestFarmLoop())
 
 	AdlibUnRegister("LowHealthMonitor")
 	AdlibUnRegister("ChestKnockdownGuard")
 	AdlibUnRegister("UsingDeadlyParadox")
 
 	MagmasReturnToOutpost()
+	; Do not re-check alive/dead after resign: a death while waiting to map back must not change a latched success
 	Return $result
 EndFunc
 
@@ -156,6 +161,7 @@ Func MagmasChestFarmLoop()
 
 	Info('Starting chest run')
 	ResetShadowFormState()
+	$magmas_energy_wait_timer = Null
 	PrepareZephyrSpirit()
 	RegisterBurstHealingUnit()
 
@@ -194,7 +200,9 @@ Func MagmasChestFarmLoop()
 
 	UnregisterBurstHealingUnit()
 	Info('Opened ' & $openedChests & ' chests.')
-	Return ($openedChests > 0) Or IsPlayerAlive() ? $SUCCESS : $FAIL
+	; v38.15: the route is done, even if no chest spawned. The wrapper latches success and resigns if still alive.
+	; ($openedChests > 0) used to be in this return and could decide the run result; chest count is only logged.
+	Return $SUCCESS
 EndFunc
 
 ; v30: central load guard (WaitMapReady: instance type, player agent/position, agents, party, stable samples) + settle
@@ -232,6 +240,8 @@ EndFunc
 
 Func MagmasChestRun($X, $Y)
 	If IsPlayerDead() Then Return $FAIL
+	; v38.16: this leg's waypoint is the objective for Death's Charge / Heart of Shadow
+	SetSkillObjective($X, $Y)
 	Move($X, $Y)
 	Local $blockedCounter = 0
 	Local $me = GetMyAgent()
@@ -253,6 +263,8 @@ Func MagmasChestRun($X, $Y)
 		EndIf
 
 		If $blockedCounter > $MAGMAS_STUCK_ATTEMPTS_BEFORE_ESCAPE And GetEnergy() >= 5 Then
+			; v38.16: Death's Charge only on a foe ahead of us; Heart of Shadow (steps away from its target) only on a target
+			; behind us. No suitable target = neither is cast (the blocked counter keeps running).
 			Local $target = EscapeWithDeathsCharge($X, $Y)
 			If $target <> Null And _MagmasTryUseSkill($MAGMAS_DEATHS_CHARGE, 5, $target) Then
 				$blockedCounter = 0
@@ -260,13 +272,15 @@ Func MagmasChestRun($X, $Y)
 				$lastX = DllStructGetData($me, 'X')
 				$lastY = DllStructGetData($me, 'Y')
 			ElseIf ChestSkillReady($MAGMAS_HEART_OF_SHADOW) Then
-				Local $npc = GetNPCInTheBack($X, $Y)
-				If $npc == Null Then $npc = $me
-				UseSkillEx($MAGMAS_HEART_OF_SHADOW, $npc)
-				$blockedCounter = 0
-				$me = GetMyAgent()
-				$lastX = DllStructGetData($me, 'X')
-				$lastY = DllStructGetData($me, 'Y')
+				Local $behindTarget = GetBehindTargetForHeartOfShadow($X, $Y)
+				If $behindTarget <> Null Then
+					SelectTargetForSkill($behindTarget)
+					UseSkillEx($MAGMAS_HEART_OF_SHADOW, $behindTarget)
+					$blockedCounter = 0
+					$me = GetMyAgent()
+					$lastX = DllStructGetData($me, 'X')
+					$lastY = DllStructGetData($me, 'Y')
+				EndIf
 			EndIf
 		EndIf
 
@@ -282,32 +296,20 @@ Func MagmasChestRun($X, $Y)
 	Return $SUCCESS
 EndFunc
 
+;~ v38.16: wrapper, the rule lives in Utils-Agents.au3 (foe ahead toward ($X, $Y), never behind)
 Func EscapeWithDeathsCharge($X, $Y)
-	Local $me = GetMyAgent()
-	Local $playerDistToGoal = GetDistanceToPoint($me, $X, $Y)
-	Local $targetDistance = 999999
-	Local $target = Null
-	Local $foes = GetFoesInRangeOfAgent($me, $RANGE_SPELLCAST)
-	If Not IsArray($foes) Or UBound($foes) <= 0 Then Return Null
-	For $foe In $foes
-		Local $distToGoal = GetDistanceToPoint($foe, $X, $Y)
-		If $distToGoal < $playerDistToGoal - 100 And $distToGoal < $targetDistance Then
-			$target = $foe
-			$targetDistance = $distToGoal
-		EndIf
-	Next
-	Return $target
+	Return GetForwardFoeForDeathsCharge($X, $Y)
 EndFunc
 
+;~ Called while walking to a chest and blocked. v38.16: the chest ($skill_objective_*, set by GoToSignpostSafely) is the direction.
 Func UnblockToOpenChest()
-	Local $me = GetMyAgent()
-	If ChestSkillReady($MAGMAS_HEART_OF_SHADOW) Then
-		Local $target = GetNearestEnemyToAgent($me)
-		If $target == Null Then $target = $me
-		UseSkillEx($MAGMAS_HEART_OF_SHADOW, $target)
+	Local $behindTarget = Null
+	If ChestSkillReady($MAGMAS_HEART_OF_SHADOW) Then $behindTarget = GetBehindTargetForHeartOfShadow($skill_objective_x, $skill_objective_y)
+	If $behindTarget <> Null Then
+		ChestUseEscapeSkill($MAGMAS_HEART_OF_SHADOW, $behindTarget)
 	ElseIf ChestSkillReady($MAGMAS_DEATHS_CHARGE) Then
-		Local $target = GetFurthestNPCInRangeOfCoords($ID_ALLEGIANCE_FOE, Null, Null, $RANGE_SPELLCAST)
-		If $target <> Null Then UseSkillEx($MAGMAS_DEATHS_CHARGE, $target)
+		Local $target = GetForwardFoeForDeathsCharge($skill_objective_x, $skill_objective_y)
+		If $target <> Null Then ChestUseEscapeSkill($MAGMAS_DEATHS_CHARGE, $target)
 	EndIf
 EndFunc
 
@@ -318,6 +320,8 @@ EndFunc
 ;~ Attempt to use a skill if it's recharged and there's enough energy for it. Returns True if the skill was used.
 Func _MagmasTryUseSkill($skillID, $energyCost, $target = Null)
 	If $skillID > 0 And GetEnergy() >= $energyCost And IsRecharged($skillID) Then
+		; v38.16: a targeted skill (Death's Charge) selects its target first
+		If $target <> Null Then SelectTargetForSkill($target)
 		UseSkillEx($skillID, $target)
 		Return True
 	EndIf
@@ -355,14 +359,25 @@ Func MagmasDefendFunction($X, $Y, $force = False)
 	; v20: original WHEN restored - SF effect (game timer) under 5 s or gone, foes near / in front, SF recharged; the old
 	; "wait for 20 energy while foes are near" loop, bounded to 3 s (v18: it had no time limit). Kept from v18: Deadly
 	; Paradox right before SF and only with 20 energy (and only if DP is not still active, as originally).
-	If $needSf And $sfRemaining < $MAGMAS_SF_RECAST_MS Then
-		If GetEnergy() < $SF_COMBO_MIN_ENERGY And ($force Or $enemiesAreNear) Then
+	; v38.15: the energy wait below ran before checking that Shadow Form is recharged. SF lasts ~24 s and recharges in 30 s
+	; without DP, so for the last seconds of every SF cycle each pass of MagmasChestRun (every 150 ms) stood still 3 s
+	; waiting for energy for a skill that could not be cast anyway. It now needs SF recharged, waits only for the energy
+	; Deadly Paradox + SF really need (DP slotted, recharged and not still active), not again right after a failed wait,
+	; and keeps the character running to ($X, $Y) meanwhile.
+	If $needSf And $sfRemaining < $MAGMAS_SF_RECAST_MS And ChestSkillReady($MAGMAS_SHADOWFORM) Then
+		Local $willUseDp = ChestSkillReady($MAGMAS_DEADLY_PARADOX) And GetEffectTimeRemaining($ID_DEADLY_PARADOX) < 1000
+		Local $neededEnergy = $willUseDp ? $SF_COMBO_MIN_ENERGY : $SF_ENERGY_COST
+		Local $mayWait = ($magmas_energy_wait_timer == Null Or TimerDiff($magmas_energy_wait_timer) > $MAGMAS_ENERGY_RETRY_MS)
+		If $mayWait And GetEnergy() < $neededEnergy And ($force Or $enemiesAreNear) Then
 			Local $waitTimer = TimerInit()
-			While IsPlayerAlive() And GetEnergy() < $SF_COMBO_MIN_ENERGY And ($force Or $enemiesAreNear) And TimerDiff($waitTimer) < $MAGMAS_ENERGY_WAIT_MS
+			While IsPlayerAlive() And GetEnergy() < $neededEnergy And ($force Or $enemiesAreNear) And TimerDiff($waitTimer) < $MAGMAS_ENERGY_WAIT_MS
+				If Not ($X == 0 And $Y == 0) And Not IsPlayerMoving() Then Move($X, $Y)
 				Sleep(100)
+				$me = GetMyAgent()
 				$target = GetNearestEnemyToAgent($me)
 				$enemiesAreNear = ($target <> Null And GetDistance($me, $target) < $RANGE_SPELLCAST)
 			WEnd
+			If GetEnergy() < $neededEnergy Then $magmas_energy_wait_timer = TimerInit()
 		EndIf
 		If IsPlayerAlive() And ChestSkillReady($MAGMAS_SHADOWFORM) Then
 			Local $dpSlot = (GetEffectTimeRemaining($ID_DEADLY_PARADOX) < 1000) ? $MAGMAS_DEADLY_PARADOX : 0

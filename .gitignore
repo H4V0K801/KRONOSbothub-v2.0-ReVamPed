@@ -1,2 +1,18 @@
 logs/
 cache/
+
+# Personal / per-character data must never be committed
+# loot database and other runtime data
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
+# per-character farm, loot and storage configs: only the shipped defaults are tracked
+conf/farm/*
+!conf/farm/Default Farm Configuration.json
+conf/loot/*
+!conf/loot/Default Loot Configuration.json
+!conf/loot/Masterloot.json
+conf/storage/*
+!conf/storage/README.txt

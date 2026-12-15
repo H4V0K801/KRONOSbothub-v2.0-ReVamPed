@@ -19,6 +19,31 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.16-bridge: Death's Charge only toward the objective, Heart of Shadow targets behind (chest runs)
+
+Builds on v38.15-bridge. Applies to the shared unblock / escape code (`lib/Utils-Agents.au3`, `lib/Utils.au3`) and to Tasca, Pongmei, Magmas and Boreal. The combat uses of Death's Charge in other farms (Vaettirs, Corsairs, Skrees, ...) are unchanged: there it is meant to jump into enemies.
+
+- **Death's Charge** (shadow-steps TO its target) is now cast only on a foe that is ahead of the character toward the current objective (closer to the objective than the character and within about 60 degrees of the direction to it). No foe ahead = it is not cast. It used to charge the nearest foe, which could be behind the character and ran it back into enemies it had already passed.
+- **Heart of Shadow** (shadow-steps AWAY from its target, opposite direction) now targets something behind the character (at least about 120 degrees off the direction to the objective), so the teleport moves the character forward. The old fallback to the nearest foe or the character itself is gone: nothing behind = it is not cast. Boreal's emergency Heart of Shadow at low health follows the same rule.
+- **Objective set per leg.** `SetSkillObjective` sets the point the character is heading to for each leg of a run, and the chest itself while walking to a chest (`GoToSignpostSafely`), so the skills never aim at a previous leg's waypoint. Helpers: `GetForwardFoeForDeathsCharge`, `GetBehindTargetForHeartOfShadow`, `GetObjectiveDirectionCosine`; the old per-run target functions are kept as wrappers.
+- **`SelectTargetForSkill`**: the target is selected again right before a targeted shadow step and the cast waits (about 0.4 s at most) until the game confirms it.
+- The 60 and 120 degree limits are first guesses and may need tuning.
+- Not run: no Au3Check, not tested in-game.
+
+## v38.15-bridge: chest-run stalls and run-result scoring
+
+Builds on v38.14.2-bridge. Touches `BotsHub.au3`, `lib/Utils.au3`, `lib/Utils-Agents.au3`, `lib/Utils-Storage.au3`, `lib/Utils-StuckWatchdog.au3` and the chest runs Tasca, Pongmei, Magmas and Boreal (`src/runs/`).
+
+- **Stalls while waiting for Shadow Form energy.** Timers (the low-health escapes, the knockdown guard, the `/stuck` resync) and any skill cast can stop the character, and only the main loop sets it moving again, so a main loop that was waiting at that moment left the character standing. `ChestMaintainShadowForm` waited for 20 energy even when Deadly Paradox was not ready (Shadow Form alone needs 15) and started the wait again about 200 ms after each failed 3 s wait; Magmas waited for energy before checking that Shadow Form had recharged. Now the 20 energy is only asked for when Deadly Paradox will be cast with Shadow Form, the character keeps running toward its target while it waits, and no new wait starts for 5 s after a wait that did not get the energy. Magmas checks the recharge first.
+- **Standing next to a chest.** A skill cast between starting the walk to a chest and opening it (Tasca, `FindAndOpenChests`) stopped the walk and nothing resumed it. New `ReachChestBeforeOpening()` keeps walking until the character is next to the chest (time-limited) before `OpenChest`.
+- **Item pick-up** asks again after 1 s of standing still instead of asking once and waiting up to 10 s.
+- **No `/stuck` while at a chest.** `CombatStuckResync` is skipped while the main thread walks to, opens or loots a chest, and while casting; the cancelled walk was a cause of the standing still.
+- **Run result.** A run is a success when it reaches its last coordinates and sends `/resign` while the character is still alive. The success is latched at that moment (`ChestRunResultBeforeResign`, `$run_success_latched`), so it stays a success even if the character dies while waiting to map back, and the stuck watchdog does not turn it into a failure. Zero chests opened, or no locked chest found, never fails a run. A death before that point is a failure, so is a `/resign` after death. Getting blocked, a timeout, a stuck trip or never reaching the map are failures too. A full inventory still pauses the bot.
+- **Magmas precedence bug.** Success is `0` in BotsHub, and the Magmas result used the chest count in an expression whose precedence made a finished run that opened a chest count as a failure. Magmas now uses the shared check like the other runs. Tasca, Pongmei and Boreal never failed on zero chests.
+- **Pongmei** stops when `ChestRunToward` returns FAIL (blocked or dead) instead of going on with the next leg.
+- Chest totals still appear in the stats.
+- Not run: no Au3Check, not tested in-game (the changes were only checked to apply cleanly on top of the v38.14.2-bridge sources). Turn on debug logging to see the new Shadow Form messages (for example "Shadow Form due - waiting for energy").
+
 ## v38.14.2-bridge: background timers cut in again (AMG)
 
 - v38.14 dropped a timer's (Adlib's) game command when it fired while the main thread was writing one, and the timers skipped their tick at that moment. AMG saw the Tasca chest run lose its fluidity (success rate down from about 40-50% to 17-25%). Timers are meant to cut in, for example to recast or escape, and then let the main action carry on.
@@ -58,7 +83,7 @@ Builds on v38.13.7-bridge. Storage Sort (`Utils-StorageSort.au3`) is unchanged; 
 - The town pass checks the watchdog flag between its steps and stops early when it is set.
 
 **Loot data (analysis #6, #9)**
-- `ConnectToDatabase` loads `sqlite3.dll` by full path from the bot folder, creates `data\` next to `BotsHub.au3`, and logs an error instead of closing the bot when the database can't be opened.
+- `ConnectToDatabase` loads `sqlite3.dll` by full path from the bot folder, creates `data` next to `BotsHub.au3`, and logs an error instead of closing the bot when the database can't be opened.
 - Setup has the **Collect loot data (SQLite)** checkbox again (`run.collect_data`, off by default).
 
 **Defaults (analysis #10)**
