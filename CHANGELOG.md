@@ -19,6 +19,21 @@ No memory offsets, scan patterns, packet headers, assembly or farm routes were c
 
 ---
 
+## v38.17.1-bridge: much faster build loading (Load Team Now and the team setup of the farms)
+
+Builds on v38.17-bridge. Loading a build used to take about 15-20 s each (about 150 one-point packets with a ping-based pause after every one), so player + 7 heroes took around 2 minutes. It now follows the same method as Sort now: plan from the real state, send only what is needed, confirm by reading the state back, re-send once if something did not land.
+
+- **Attributes (`LoadAttributes` in lib/GWA2.au3).** `GetAttributeBaseLevels` reads all attribute levels of the player / hero in one memory read (same game structure and offsets as `GetAttributeByID`). `LoadAttributesPlanned` then sends only the difference between those levels and the template: decreases first (they free the points), then increases in template order, then the leftover points into the primary attribute as before (skipped when the template already spends 200 points). A hero that already has the build needs no attribute packet at all. The levels are read back until they match (re-sent once if not); there is no fixed pause per point.
+- **Queue pacing.** The game runs one queued command per frame and its queue has 64 slots. `QueueOutstanding` / `QueueWaitRoom` (lib/GWA2_Assembly.au3) read the game's own queue index, and a burst never keeps more than 32 commands waiting, so none is overwritten.
+- **Fallback.** If the levels cannot be read, or the decreases do not take effect, it logs a warning and runs the original per-point loader (now `LoadAttributesPerPoint`, unchanged). If points run out before a template level is reached it logs a warning and goes on (the old loader just stopped there too).
+- **Secondary profession.** Only sent when it differs, then waits for the game to show it (re-sent only if it did not arrive). It used to send the template's secondary (0 for a hero template without one) while waiting for Monk, which could loop for up to 8 s.
+- **Party waits follow the real state.** `AddHero` waits until the hero is in the party and readable (at most 100 ms + 3x ping, like before) instead of a fixed pause; `LeaveParty ` waits until the party is just you (at most 350 ms, none when already alone) instead of a fixed 350 ms; the 500 ms RandomSleep calls in the team setup are gone, replaced by `WaitForPartyHero` before a hero build is loaded and a wait until the game has run every queued command at the end. A hero that did not join the party (party full) now logs a warning and its build is skipped instead of being loaded onto the wrong member.
+- **Compatibility.** The farms call the same functions with the same arguments (`LoadSkillTemplate`, `AddHero`, `LeaveParty `, `SetupTeamUsingGlobalSettings`), so they get the faster setup too. Load Team Now now logs how long it took.
+- **Not done.** A single "load all attributes" packet (like GWToolbox/GWCA) was not added: this repo has the header name and an unused struct but no confirmed packet layout, GWBridge has no command for it (its command list is fixed inside the prebuilt DLL), and the packet was not guessed.
+- Not tested in-game (no AutoIt where it was built); reviewed line by line.
+
+---
+
 ## v38.17-bridge: Team tab 'Load Team Now' (standalone party setup)
 
 Builds on v38.16-bridge. New button on the Team tab, to the right of the "Setup team automatically" checkbox. It sets up the party now, without starting a farm, in the same way the Tools tab buttons run without one.

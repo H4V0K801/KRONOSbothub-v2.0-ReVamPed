@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.17-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.17.1-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1
@@ -884,7 +884,8 @@ Func SetupPlayerUsingGlobalSettings()
 	If $run_options_cache['team.load_player_build'] Then
 		Info('Loading player build from GUI')
 		LoadSkillTemplate($run_options_cache['team.player_build'])
-		RandomSleep(500)
+		; v38.17.1: was RandomSleep(500). Waits until the game has run every queued command instead (usually already done)
+		QueueWaitRoom(0, 2000)
 	EndIf
 EndFunc
 
@@ -924,12 +925,19 @@ Func SetupTeamUsingGlobalSettings($teamSize = $ID_TEAM_SIZE_LARGE)
 			AddHero($HERO_IDS_FROM_NAMES[$hero])
 			$partyHeroIndex += 1
 			If $run_options_cache['team.load_hero_' & $i & '_build'] Then
-				RandomSleep(500)
+				; v38.17.1: was RandomSleep(500). AddHero already waited for the hero to show up; this only makes sure it can be read
+				If Not WaitForPartyHero($partyHeroIndex, 1500) Then
+					Warn('Hero ' & $i & ' (' & $hero & ') is not in the party (party full?) - its build was not loaded')
+					$partyHeroIndex -= 1
+					ContinueLoop
+				EndIf
 				Info('Loading hero ' & $i & ' build from GUI')
 				LoadSkillTemplate($run_options_cache['team.hero_' & $i & '_build'], $partyHeroIndex)
 			EndIf
 		EndIf
 	Next
+	; v38.17.1: everything queued has been run by the game before the caller goes on
+	QueueWaitRoom(0, 2000)
 	; v38.17: number of heroes added (the farms ignore the return value; 'Load Team Now' logs it)
 	Return $partyHeroIndex
 EndFunc
@@ -1323,10 +1331,11 @@ Func LoadTeamNowRun()
 	; Apply what the Team tab shows now (an Input may not have fired its event yet); independent of the automatic setup checkbox
 	SyncTeamOptionsFromGui()
 	Info('[Team] Load Team Now: leaving the party, adding the selected heroes and loading the ticked builds...')
+	Local $teamTimer = TimerInit()
 	; Same two calls, in the same order, as GeneralFarmSetup()
 	SetupPlayerUsingGlobalSettings()
 	Local $heroesAdded = SetupTeamUsingGlobalSettings()
-	Info('[Team] Load Team Now done: ' & $heroesAdded & ' hero(es) added' & ($run_options_cache['team.load_player_build'] ? ', player build loaded' : '') & '. Check the party window in game.')
+	Info('[Team] Load Team Now done in ' & Round(TimerDiff($teamTimer) / 1000, 1) & ' s: ' & $heroesAdded & ' hero(es) added' & ($run_options_cache['team.load_player_build'] ? ', player build loaded' : '') & '. Check the party window in game.')
 	Return True
 EndFunc
 

@@ -1342,6 +1342,26 @@ Func QueueReserveSlot()
 EndFunc
 
 
+;~ v38.17.1: number of commands written to the game's command queue that the game has not run yet (the game runs one per
+;~ frame, in order). Reads the game's own read index, so it also counts commands from other callers (Adlibs).
+Func QueueOutstanding()
+	Local $consumed = MemoryRead(GetProcessHandle(), GetLabel('QueueCounter'))
+	Return Mod($queue_counter - $consumed + $queue_size, $queue_size)
+EndFunc
+
+
+;~ v38.17.1: waits until at most $maxOutstanding commands are still waiting in the queue (0 = all run). Real state, no fixed
+;~ pause. Returns False on timeout (game paused / not rendering): callers go on, as the old fixed sleeps did.
+Func QueueWaitRoom($maxOutstanding, $timeoutMs = 1500)
+	Local $timer = TimerInit()
+	While QueueOutstanding() > $maxOutstanding
+		If TimerDiff($timer) > $timeoutMs Then Return False
+		Sleep(5)
+	WEnd
+	Return True
+EndFunc
+
+
 ;~ Internal use only. Ends the reservation started by QueueReserveSlot, once the slot is fully written.
 Func QueueReleaseSlot()
 	If $gwa2_queue_depth > 0 Then $gwa2_queue_depth -= 1
