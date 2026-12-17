@@ -1,6 +1,6 @@
 # Build info: KRONOSbothub v2.0 ReVamPed by AMG
 
-- Version: **v38.16-bridge** (2026-12-14)
+- Version: **v38.17.1-bridge** (2026-12-14)
 - Base: Bothub 2.0 by caustic-kronos (upstream commit reference ca18c0c, see `VERSION`), revamped by AMG
 - Includes: GWBridge (`bridge/bin/GWBridge.dll`) and GWCA 4.8.10 (`bridge/bin/gwca.dll`, prebuilt from GWToolbox++), hashes also in `bridge/bin/SHA256SUMS`
 - Run: `BotsHub.au3` with AutoIt 3.3.16.1+ in 32-bit (x86) mode, as administrator
@@ -11,22 +11,22 @@
 | SHA-256 | Size (bytes) | File |
 |---|---:|---|
 | `aaafc4c94e3be0269d64c814a8a46afce635f4ea5d57e42bf9da57ec9d9a7353` | 205045 | `ANALYSIS.md` |
-| `dcd0ef9ddce93ae7a0be0fb16a0afd20badbb9c1c7d84137a2b44d7c2c22a08c` | 54841 | `BotsHub.au3` |
+| `f8992514ed779b30ee98d6421761040cd3d3ffefb4201ea1d09b6a8de770b157` | 58946 | `BotsHub.au3` |
 | `a41aad8ec6979aeb8500aa9181ad874ed945d7ae71992b1fac877dfab49d475d` | 28244 | `CHANGELOG-FIXES.md` |
-| `0dd4249f6dca523a1faf8f7f12433cfe811cc9a16f6749f96ae256918811511a` | 126925 | `CHANGELOG.md` |
+| `b48ed05f436f8c35a9f56bf95f1dbbf6c577f68007193f7b7756da1d414d159b` | 132291 | `CHANGELOG.md` |
 | `56be385a829c190139426480ac50eeb5ed71520e3e4a8e512ae57dd2682a2522` | 15656 | `CHANGES.md` |
 | `e738063e94cb9a81d131514fa20cf03e9368ebdeb1847e3f6b37857ff45bbe5e` | 5600 | `CREDITS.md` |
 | `ffd4b3c80339a914e359e8196e414444dcd87f71d9b4a90ec2e0ce351eb3faf1` | 758 | `LICENSE` |
-| `1680a9960bbc64d9f35509d49039f9c9857b2a7191310ea9772d191f1ebde5f6` | 17179 | `README.md` |
+| `ef4ca8110ad0b8a32b5db0a847a4d4b779b5dedef6e5a1ff995c3de3617fdda1` | 17292 | `README.md` |
 | `4eb1db6149768ef483476b4b1f76af7d65344b388cde051573bcf96225648205` | 40402 | `TESTING.md` |
-| `bb74ed15026616bb2590fbd9aa72db8e9f991989719b10c4c50b216cd9120908` | 15117 | `VERSION` |
+| `cb4b1d690335aa3e0de899197387ff62d95209dce478ec60516130f9c775f1d1` | 15863 | `VERSION` |
 | `81a0d7d09a438b60d2abdb6ac29df85c41b1b061acc35aeff91bb95973cf2a8e` | 130425 | `assets/icon/BotsHub.ico` |
 | `c3f5d463ad6c74cafea1a245a7581eb8476c8e5fb40209c1817da3a4490073b9` | 83075 | `assets/icon/BotsHub.png` |
 | `91a6cbb62ad9f2e3b4ed15b8b77ce4dabca67901e6e15c2f93fb86d14daf2ef1` | 1254 | `assets/icon/xunlai_chest.bmp` |
 | `21f19258f6c0209e48b5893d96ea363440a34e9eea27e40517690bd01a5a2d97` | 3303 | `assets/icon/xunlai_chest.png` |
 | `52a434f0de391f6ba9254d9be5055a4533aec8eb93cdeeb675aafa2908e8dcea` | 6413 | `bridge/TESTING.md` |
 | `11a21563285f471d85e1fa2e2aa4ff86d0b0cea88560319806b52d4a0dc7bc1d` | 39284 | `bridge/au3/GWBridge.au3` |
-| `3d2b0b4267a9d5502b2fedb01f85262c4bc838f1dfdeccdf362b06351a06ec18` | 3319 | `bridge/au3/GWBridge_BotsHub.au3` |
+| `7b260abba92b59c701f3c2f2cc76754f4b6b36d1b438ce2fade58b1f910d97ef` | 3321 | `bridge/au3/GWBridge_BotsHub.au3` |
 | `c5a7357a271400b9f9b2936bf45399e27ef3454571e7291eafa0e3c7e6424f88` | 4554 | `bridge/au3/GWBridge_Layout.au3` |
 | `fd5fac9bec7c76e87d29a940cd090d2db099214f0f1304cf79ffc43161c62503` | 72192 | `bridge/bin/GWBridge.dll` |
 | `3d7a6f5627a2db4a667de5ae73057c4027379b9d0f411b538c76d82e7a9e905c` | 154 | `bridge/bin/SHA256SUMS` |
@@ -58,12 +58,12 @@
 | `44d5ad55fb0b51c8a34dbd42da6b362303ce8a5fbaadf57c288bc6626af898fc` | 2075 | `docs/images/top-right.png` |
 | `e5a7737e0387aac8bc602e77f2331859a2666112263aff6390e4768dea6e3afd` | 114952 | `lib/BotsHub-BuildInfo.au3` |
 | `2100df3e3327895fcceec81aab38bcb02423550bac79bcc38437d504e8e93f0c` | 2676 | `lib/BotsHub-Constants.au3` |
-| `951059626b82d0efafa06425860a3d5436247f9ecdb4b0e00d5e6ac36a7e1889` | 117900 | `lib/BotsHub-GUI.au3` |
+| `dbeba39cc630150dcf9f411a1d5ecbbc6cbdece557c79e40d9178d62191b5cb8` | 121188 | `lib/BotsHub-GUI.au3` |
 | `8022498011e3a1e46f83538adeeb51d3f2ebca08a3cc6c0dadfc1f0bdf581d6c` | 2651 | `lib/BotsHub-Theme-Colors.au3` |
 | `356bf91ff689d89d5bebdc5483efa230c1416cc7a1c5f6504e343ce4b1ee8408` | 12700 | `lib/BotsHub-Theme.au3` |
 | `f4884aa717f0ef6a70dbc23fe3a78e1940ed329a8cf0f38d58088963bbca7f7b` | 16372 | `lib/Build_PW_Heroic-Refrain.au3` |
-| `cf60d00de6988c32c569e9d7ef412acb6d02361273620f776271e96053a72db4` | 110528 | `lib/GWA2.au3` |
-| `29269bd61de95a5f01f506ed2e6b757e146a9327ad2f7226bc4404638ac20d58` | 148565 | `lib/GWA2_Assembly.au3` |
+| `332688007544c1f31ba3bbafdc3b86c0396300218b10d7f082ee6cfa78f0624e` | 120702 | `lib/GWA2.au3` |
+| `6e64401e624a50aecc1b3f323e606215b3bbce78ab3706255f203530b3852065` | 149429 | `lib/GWA2_Assembly.au3` |
 | `e40f4d4e610af6a97b85f8e8f3d162d5ce8a55361ae84591048391a3f389db16` | 13263 | `lib/GWA2_Assembly_Chatlog.au3` |
 | `810fab5415cfb19b824f7730656ff41258c337a3e43541c14afe4a271323c21e` | 11008 | `lib/GWA2_Headers.au3` |
 | `476a44bec13f3ee5a4b4c1e5015876f6c3d87a8ed288d25c99e8fa4f7cefde5f` | 24392 | `lib/GWA2_ID.au3` |

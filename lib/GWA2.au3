@@ -1257,8 +1257,29 @@ EndFunc
 #Region Heroes and Mercenaries
 ;~ Adds a hero to the party.
 Func AddHero($heroID)
+	; v38.17.1: waits until the party shows the new hero (count up and its profession readable) instead of a fixed 100 ms + ping.
+	; Never longer than 100 ms + 3x ping, so adding a hero that cannot be added (party full, already in) costs about what it did.
+	Local $heroesBefore = GetHeroCount()
 	SendPacket(0x8, $HEADER_HERO_ADD, $heroID)
-	PingSleep(100)
+	Local $timer = TimerInit()
+	Local $limit = 100 + 3 * GetPing()
+	Local $heroesNow
+	While TimerDiff($timer) < $limit
+		$heroesNow = GetHeroCount()
+		If $heroesNow > $heroesBefore And GetHeroProfession($heroesNow) <> 0 Then ExitLoop
+		Sleep(10)
+	WEnd
+EndFunc
+
+
+;~ v38.17.1: waits until party hero number $heroNumber (1 = first hero added) is in the party and readable. False on timeout.
+Func WaitForPartyHero($heroNumber, $timeoutMs = 1500)
+	Local $timer = TimerInit()
+	While TimerDiff($timer) < $timeoutMs
+		If GetHeroCount() >= $heroNumber And GetHeroID($heroNumber) <> 0 And GetHeroProfession($heroNumber) <> 0 Then Return True
+		Sleep(10)
+	WEnd
+	Return False
 EndFunc
 
 
@@ -1276,9 +1297,17 @@ EndFunc
 
 ;~ Leave your party.
 Func LeaveParty($kickHeroes = True)
+	; v38.17.1: waits until the party is just us (party size 1) instead of a fixed 350 ms; never longer than 350 ms. Already alone
+	; (the usual case when a farm starts) = no wait beyond the two commands being run by the game.
+	Local $wasAlone = GetPartySize() <= 1
 	If $kickHeroes Then KickAllHeroes()
 	SendPacket(0x4, $HEADER_PARTY_LEAVE)
-	Sleep(350)
+	QueueWaitRoom(0, 350)
+	If $wasAlone Then Return
+	Local $timer = TimerInit()
+	While GetPartySize() > 1 And TimerDiff($timer) < 350
+		Sleep(10)
+	WEnd
 EndFunc
 
 
@@ -3021,14 +3050,16 @@ Func LoadSkillTemplate($buildTemplate, $heroIndex = 0)
 EndFunc
 
 
+;~ v38.17.1: attribute loading constants. The game keeps 54 attribute slots per party member; its command queue has 64 slots and runs
+;~ one command per frame, so a burst never keeps more than 32 waiting. Points needed to go from level 0 to level N (N = index).
+Global Const $ATTRIBUTE_SLOTS = 54
+Global Const $ATTRIBUTE_QUEUE_MAX_OUTSTANDING = 32
+Global Const $ATTRIBUTE_POINTS_TO_LEVEL[13] = [0, 1, 3, 6, 10, 15, 21, 28, 37, 48, 61, 77, 97]
+
+
 ;~ Load attributes from a two dimensional array.
 Func LoadAttributes($attributesArray, $secondaryProfession, $heroIndex = 0)
-	Local $heroID = GetHeroID($heroIndex)
-	Local $primaryAttribute
-	Local $deadlock
-	Local $level
-
-	$primaryAttribute = GetProfPrimaryAttribute(GetHeroProfession($heroIndex))
+	Local $primaryAttribute = GetProfPrimaryAttribute(GetHeroProfession($heroIndex))
 
 	; fix for problem when build template does not have second profession, but attribute points of current player/hero profession still need to be cleared
 	; in case of player it is possible to extract secondary profession property from agent struct because player exists in outposts contrary to heroes
@@ -3038,17 +3069,21 @@ Func LoadAttributes($attributesArray, $secondaryProfession, $heroIndex = 0)
 		If $heroIndex == 0 Then
 			$secondaryProfession = DllStructGetData(GetMyAgent(), 'Secondary')
 		Else
-			ChangeSecondProfession($ID_MONK, $heroIndex)
 			$secondaryProfession = $ID_MONK
 		EndIf
 	EndIf
 
-	$deadlock = TimerInit()
-	; Setting up secondary profession
+	; Setting up secondary profession. v38.17.1: only when it differs, and after each send wait for the game to show the change
+	; (not a fixed pause); the packet is re-sent only if it did not arrive. (It used to send the template's secondary, i.e. 0 for
+	; a hero template without one, while waiting for Monk.)
 	If GetHeroProfession($heroIndex) <> $secondaryProfession Then
+		Local $deadlock = TimerInit()
 		While GetHeroProfession($heroIndex, True) <> $secondaryProfession And TimerDiff($deadlock) < 8000
-			ChangeSecondProfession($attributesArray[0][0], $heroIndex)
-			PingSleep(50)
+			ChangeSecondProfession($secondaryProfession, $heroIndex)
+			Local $confirm = TimerInit()
+			While GetHeroProfession($heroIndex, True) <> $secondaryProfession And TimerDiff($confirm) < 300 + 3 * GetPing()
+				Sleep(10)
+			WEnd
 		WEnd
 	EndIf
 
@@ -3058,6 +3093,17 @@ Func LoadAttributes($attributesArray, $secondaryProfession, $heroIndex = 0)
 		If $attributesArray[$i][1] < 0 Then $attributesArray[$i][1] = 0
 	Next
 
+	; v38.17.1: plan from the attribute levels the game shows and only send the difference (nothing when the hero already has the
+	; build), confirmed by reading the levels back. The old per-point path stays as the fallback.
+	If LoadAttributesPlanned($attributesArray, $secondaryProfession, $primaryAttribute, $heroIndex) Then Return
+	Warn('[Attributes] Fast attribute loading was not possible for ' & ($heroIndex == 0 ? 'the player' : 'hero ' & $heroIndex) & ' - using the slow per-point method')
+	LoadAttributesPerPoint($attributesArray, $secondaryProfession, $primaryAttribute, $heroIndex)
+EndFunc
+
+
+;~ The original loader: all attributes to 0 one point at a time, then up one point at a time (about 150 packets, fixed pauses).
+;~ Fallback of LoadAttributes when LoadAttributesPlanned cannot read the attribute levels or the decreases do not land.
+Func LoadAttributesPerPoint($attributesArray, $secondaryProfession, $primaryAttribute, $heroIndex = 0)
 	; Only way to do this is to set all attributes to 0 and then increasing them as many times as needed
 	EmptyAttributes($secondaryProfession, $heroIndex)
 
@@ -3076,6 +3122,157 @@ Func LoadAttributes($attributesArray, $secondaryProfession, $heroIndex = 0)
 		IncreaseAttribute($primaryAttribute, $heroIndex)
 		PingSleep(50)
 	Next
+EndFunc
+
+
+;~ v38.17.1: base attribute level of every attribute (index = attribute ID, 0 to 53, runes not counted) of the player or a hero,
+;~ in ONE memory read (GetAttributeByID walks the party and reads one value per call). Same game structure and offsets as
+;~ GetAttributeByID: per party member 0x43C bytes = agent ID + 54 x (id, base level, level with runes, decrement, increment).
+;~ Returns Null when the structure cannot be read.
+Func GetAttributeBaseLevels($heroIndex = 0)
+	Local $agentID = GetHeroID($heroIndex)
+	If $agentID == 0 Then Return Null
+	Local $processHandle = GetProcessHandle()
+	Local $offset[] = [0, 0x18, 0x2C, 0xAC, 0]
+	Local $buffer
+	For $member = 0 To GetHeroCount()
+		$offset[4] = 0x43C * $member
+		$buffer = MemoryReadPtr($processHandle, $base_address_ptr, $offset)
+		If $buffer[1] <> $agentID Then ContinueLoop
+		If $buffer[0] == 0 Then Return Null
+		Local $block = DllStructCreate('dword agentID;dword attribute[' & (5 * $ATTRIBUTE_SLOTS) & ']')
+		Local $read = DllCall($kernel_handle, 'bool', 'ReadProcessMemory', 'handle', $processHandle, 'ptr', $buffer[0], 'struct*', $block, 'ulong_ptr', DllStructGetSize($block), 'ptr', 0)
+		If @error Or Not $read[0] Then Return Null
+		Local $levels[$ATTRIBUTE_SLOTS]
+		For $a = 0 To $ATTRIBUTE_SLOTS - 1
+			$levels[$a] = DllStructGetData($block, 'attribute', 5 * $a + 2)
+		Next
+		Return $levels
+	Next
+	Return Null
+EndFunc
+
+
+;~ v38.17.1: True when every managed attribute is at or below (decrease phase) / at or above (increase phase) its target
+Func AttributePhaseDone($levels, $target, $managed, $increase)
+	For $a = 0 To $ATTRIBUTE_SLOTS - 1
+		If Not $managed[$a] Then ContinueLoop
+		If $increase And $levels[$a] < $target[$a] Then Return False
+		If Not $increase And $levels[$a] > $target[$a] Then Return False
+	Next
+	Return True
+EndFunc
+
+
+;~ v38.17.1: sends $count single-point packets for one attribute through the game's command queue (the game runs one command
+;~ per frame, in order), never keeping more than $ATTRIBUTE_QUEUE_MAX_OUTSTANDING of them waiting: no fixed pause per point.
+Func AttributeBurst($attributeID, $count, $increase, $heroIndex)
+	For $k = 1 To $count
+		QueueWaitRoom($ATTRIBUTE_QUEUE_MAX_OUTSTANDING, 1500)
+		If $increase Then
+			IncreaseAttribute($attributeID, $heroIndex)
+		Else
+			DecreaseAttribute($attributeID, $heroIndex)
+		EndIf
+	Next
+EndFunc
+
+
+;~ v38.17.1: waits (polling the levels the game shows) until the phase goal is met. False when the levels stopped changing,
+;~ the queue is empty and the goal is still not met (packets lost, or no points left), or on timeout / unreadable levels.
+Func WaitAttributePhase($target, $managed, $increase, $heroIndex, $timeoutMs = 5000)
+	Local $timer = TimerInit(), $settle = TimerInit(), $lastSum = -1
+	While TimerDiff($timer) < $timeoutMs
+		Local $levels = GetAttributeBaseLevels($heroIndex)
+		If Not IsArray($levels) Then Return False
+		If AttributePhaseDone($levels, $target, $managed, $increase) Then Return True
+		Local $sum = 0
+		For $a = 0 To $ATTRIBUTE_SLOTS - 1
+			$sum += $levels[$a]
+		Next
+		If $sum <> $lastSum Then
+			$lastSum = $sum
+			$settle = TimerInit()
+		ElseIf QueueOutstanding() == 0 And TimerDiff($settle) > 150 + 3 * GetPing() Then
+			Return False
+		EndIf
+		Sleep(10)
+	WEnd
+	Return False
+EndFunc
+
+
+;~ v38.17.1: fast attribute loading (the way Sort now works: plan from the real state, send only what is needed, confirm by
+;~ reading the state back, re-send once if something did not land). Decreases first (they free the points), then increases in
+;~ template order, then the leftover points into the primary attribute like the old loader. Returns False (nothing guessed,
+;~ caller falls back to the per-point loader) when the levels cannot be read or the decreases do not take effect.
+Func LoadAttributesPlanned($attributesArray, $secondaryProfession, $primaryAttribute, $heroIndex)
+	Local $levels = GetAttributeBaseLevels($heroIndex)
+	If Not IsArray($levels) Then Return False
+
+	; Managed attributes = those of the primary and the secondary profession (the old loader zeroed exactly these) + the template's
+	Local $target[$ATTRIBUTE_SLOTS], $managed[$ATTRIBUTE_SLOTS]
+	For $a = 0 To $ATTRIBUTE_SLOTS - 1
+		$target[$a] = 0
+		$managed[$a] = False
+	Next
+	Local $professions[2] = [GetHeroProfession($heroIndex), $secondaryProfession]
+	For $profession In $professions
+		If Not MapExists($ATTRIBUTES_BY_PROFESSION_MAP, $profession) Then ContinueLoop
+		For $attribute In $ATTRIBUTES_BY_PROFESSION_MAP[$profession]
+			If $attribute >= 0 And $attribute < $ATTRIBUTE_SLOTS Then $managed[$attribute] = True
+		Next
+	Next
+	Local $templatePoints = 0
+	For $i = 1 To $attributesArray[0][1]
+		Local $attributeID = $attributesArray[$i][0]
+		If $attributeID < 0 Or $attributeID >= $ATTRIBUTE_SLOTS Then ContinueLoop
+		$target[$attributeID] = $attributesArray[$i][1]
+		$managed[$attributeID] = True
+		$templatePoints += $ATTRIBUTE_POINTS_TO_LEVEL[$attributesArray[$i][1]]
+	Next
+
+	; Phase 1: decreases (everything above its target, attributes not in the template go to 0)
+	Local $decreased = False
+	For $attempt = 1 To 2
+		$levels = GetAttributeBaseLevels($heroIndex)
+		If Not IsArray($levels) Then Return False
+		If AttributePhaseDone($levels, $target, $managed, False) Then ExitLoop
+		For $a = 0 To $ATTRIBUTE_SLOTS - 1
+			If $managed[$a] And $levels[$a] > $target[$a] Then AttributeBurst($a, $levels[$a] - $target[$a], False, $heroIndex)
+		Next
+		$decreased = WaitAttributePhase($target, $managed, False, $heroIndex)
+		If $decreased Then ExitLoop
+	Next
+	$levels = GetAttributeBaseLevels($heroIndex)
+	If Not IsArray($levels) Or Not AttributePhaseDone($levels, $target, $managed, False) Then Return False
+
+	; Phase 2: increases in template order. A second round only re-sends what is still missing. If points run out the levels stop
+	; short of the target: that is not an error (the old loader just stopped there too), it is logged once.
+	Local $increased = False
+	For $attempt = 1 To 2
+		$levels = GetAttributeBaseLevels($heroIndex)
+		If Not IsArray($levels) Then Return False
+		If AttributePhaseDone($levels, $target, $managed, True) Then
+			$increased = True
+			ExitLoop
+		EndIf
+		For $i = 1 To $attributesArray[0][1]
+			Local $id = $attributesArray[$i][0]
+			If $id < 0 Or $id >= $ATTRIBUTE_SLOTS Then ContinueLoop
+			If $levels[$id] < $target[$id] Then AttributeBurst($id, $target[$id] - $levels[$id], True, $heroIndex)
+		Next
+		$increased = WaitAttributePhase($target, $managed, True, $heroIndex)
+		If $increased Then ExitLoop
+	Next
+	If Not $increased Then Warn('[Attributes] ' & ($heroIndex == 0 ? 'Player' : 'Hero ' & $heroIndex) & ': some attributes did not reach the template levels (not enough attribute points, or the game did not accept the change)')
+
+	; Leftover points go to the primary attribute like before (not needed when the template already spends every point)
+	If $templatePoints < 200 And $primaryAttribute >= 0 And $primaryAttribute < $ATTRIBUTE_SLOTS Then
+		$levels = GetAttributeBaseLevels($heroIndex)
+		If IsArray($levels) And $levels[$primaryAttribute] < 12 Then AttributeBurst($primaryAttribute, 12 - $levels[$primaryAttribute], True, $heroIndex)
+	EndIf
+	Return True
 EndFunc
 
 

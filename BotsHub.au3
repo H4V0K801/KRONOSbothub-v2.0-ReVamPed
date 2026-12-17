@@ -117,7 +117,7 @@ Opt('MustDeclareVars', True)
 #EndRegion Includes
 
 #Region Variables
-Global Const $GW_BOT_HUB_VERSION = '2.0 v38.16-bridge'
+Global Const $GW_BOT_HUB_VERSION = '2.0 v38.17.1-bridge'
 
 ; -1 = did not start, 0 = ran fine, 1 = failed, 2 = pause
 Global Const $NOT_STARTED = -1
@@ -884,7 +884,8 @@ Func SetupPlayerUsingGlobalSettings()
 	If $run_options_cache['team.load_player_build'] Then
 		Info('Loading player build from GUI')
 		LoadSkillTemplate($run_options_cache['team.player_build'])
-		RandomSleep(500)
+		; v38.17.1: was RandomSleep(500). Waits until the game has run every queued command instead (usually already done)
+		QueueWaitRoom(0, 2000)
 	EndIf
 EndFunc
 
@@ -924,12 +925,21 @@ Func SetupTeamUsingGlobalSettings($teamSize = $ID_TEAM_SIZE_LARGE)
 			AddHero($HERO_IDS_FROM_NAMES[$hero])
 			$partyHeroIndex += 1
 			If $run_options_cache['team.load_hero_' & $i & '_build'] Then
-				RandomSleep(500)
+				; v38.17.1: was RandomSleep(500). AddHero already waited for the hero to show up; this only makes sure it can be read
+				If Not WaitForPartyHero($partyHeroIndex, 1500) Then
+					Warn('Hero ' & $i & ' (' & $hero & ') is not in the party (party full?) - its build was not loaded')
+					$partyHeroIndex -= 1
+					ContinueLoop
+				EndIf
 				Info('Loading hero ' & $i & ' build from GUI')
 				LoadSkillTemplate($run_options_cache['team.hero_' & $i & '_build'], $partyHeroIndex)
 			EndIf
 		EndIf
 	Next
+	; v38.17.1: everything queued has been run by the game before the caller goes on
+	QueueWaitRoom(0, 2000)
+	; v38.17: number of heroes added (the farms ignore the return value; 'Load Team Now' logs it)
+	Return $partyHeroIndex
 EndFunc
 
 
@@ -1260,6 +1270,72 @@ Func EmptyStorageTabForTools($tabName)
 	Sleep(500 + GetPing())
 	EmptyStorageBag($bagIndex, $tabName)
 	ItemsPanelRefresh(True)
+	Return True
+EndFunc
+
+
+;~ v38.17: Team tab 'Load Team Now'. Sets up the party right now, without starting a farm, with exactly what the Team tab shows:
+;~ leaves the party, adds the selected heroes and loads the ticked player / hero builds. It works whether or not 'Setup team
+;~ automatically' is ticked (that checkbox only decides if a farm does this at its start).
+;~ It reuses SetupPlayerUsingGlobalSettings() and SetupTeamUsingGlobalSettings(), the same functions GeneralFarmSetup() calls at
+;~ the start of a farm - no setup logic is duplicated here. Same conventions as the Tools buttons: refused (logged) while a farm
+;~ is running, attaches to the character selected at the bottom left first, nothing is sent when a guard fails.
+;~ Only works where the game allows party changes: outposts, towns and guild halls ($ID_OUTPOST map type), not explorable areas.
+Func LoadTeamNow()
+	Local Static $busy = False
+	If $busy Then
+		Warn('[Team] Load Team Now is already running')
+		Return False
+	EndIf
+	$busy = True
+	Local $loaded = LoadTeamNowRun()
+	$busy = False
+	Return $loaded
+EndFunc
+
+
+Func LoadTeamNowRun()
+	If $runtime_status == 'RUNNING' Or $runtime_status == 'WILL_PAUSE' Then
+		Warn('[Team] A farm is running - pause it (and wait for it to stop) before using Load Team Now. Nothing changed.')
+		Return False
+	EndIf
+	Local $char = GUICtrlRead($gui_combo_characterchoice)
+	If $char == '' Or $char == 'No character selected' Then
+		Warn('[Team] No character selected - pick a character (bottom left) with its Guild Wars client open. Nothing changed.')
+		Return False
+	EndIf
+	; Attach to the selected character unless the client in use is already that one (same attach as Tools > Attach to Guild Wars)
+	If Not $attached_for_tools Or GetCharacterName() <> $char Then
+		Info('[Team] Attaching to ' & $char & '...')
+		If Authentification($char) <> $SUCCESS Then
+			Warn('[Team] Could not attach to Guild Wars for "' & $char & '" - make sure the client is running. Nothing changed.')
+			Return False
+		EndIf
+		$character_name = $char
+		GUICtrlSetData($gui_label_attachstatus, 'Attached')
+	EndIf
+	Local $pid = GetPID()
+	If $pid == '' Or $pid == 0 Or ProcessExists($pid) == 0 Then
+		Warn('[Team] Guild Wars client not found (closed?) - restart it and attach again. Nothing changed.')
+		Return False
+	EndIf
+	Local $mapType = GetMapType()
+	If $mapType == $ID_LOADING Or GetMyID() == 0 Then
+		Warn('[Team] The character is loading or not in game - wait for the map to load and try again. Nothing changed.')
+		Return False
+	EndIf
+	If $mapType <> $ID_OUTPOST Then
+		Warn('[Team] Party changes are only possible in an outpost, town or guild hall - this character is in an explorable area. Go to an outpost and try again. Nothing changed.')
+		Return False
+	EndIf
+	; Apply what the Team tab shows now (an Input may not have fired its event yet); independent of the automatic setup checkbox
+	SyncTeamOptionsFromGui()
+	Info('[Team] Load Team Now: leaving the party, adding the selected heroes and loading the ticked builds...')
+	Local $teamTimer = TimerInit()
+	; Same two calls, in the same order, as GeneralFarmSetup()
+	SetupPlayerUsingGlobalSettings()
+	Local $heroesAdded = SetupTeamUsingGlobalSettings()
+	Info('[Team] Load Team Now done in ' & Round(TimerDiff($teamTimer) / 1000, 1) & ' s: ' & $heroesAdded & ' hero(es) added' & ($run_options_cache['team.load_player_build'] ? ', player build loaded' : '') & '. Check the party window in game.')
 	Return True
 EndFunc
 
